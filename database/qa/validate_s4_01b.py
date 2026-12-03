@@ -9,16 +9,18 @@ import os
 import secrets
 import socket
 import subprocess
+import sys
 import time
 import uuid
 
 from validate_d12 import BACKEND, ROOT, junit, migration_hashes
 
 
-def main(task_id='S4-01B-FIX-01', concurrency_only=False):
+def main(task_id='S4-01B-FIX-01', concurrency_only=False, mysql_only=False, cleanup=False):
     suffix = uuid.uuid4().hex[:12]
     name = 'clinic-s4-01b-' + suffix
     volume = name + '-data'
+    owner = os.environ.get('CLINIC_QA_OWNER', suffix)
     variables = ['DB_URL', 'D10_FRESH_URL', 'D10_UPGRADE_URL', 'D11_FRESH_URL',
                  'D11_UPGRADE_URL', 'D11_API_UPGRADE_URL', 'D12_FRESH_URL', 'D12_UPGRADE_URL',
                  'D13_FRESH_URL', 'D13_UPGRADE_URL', 'D13_DASHBOARD_URL',
@@ -56,18 +58,29 @@ def main(task_id='S4-01B-FIX-01', concurrency_only=False):
         return result.stdout.strip()
 
     started = False
+    container_id = None
+    volume_created = False
     try:
         require(run(['docker', 'info']), 'BLOCKED: Docker Engine unavailable. Start Docker Desktop with Linux containers, then rerun.')
         require(run(['docker', 'image', 'inspect', 'mysql:8.4']), 'Missing mysql:8.4. Run docker pull mysql:8.4, then rerun.')
         for kind, resource in [('container', name), ('volume', volume)]:
             if run(['docker', kind, 'inspect', resource]).returncode == 0:
                 raise RuntimeError('Refusing an existing QA resource: ' + resource)
-        require(run(['docker', 'run', '-d', '--pull=never', '--name', name,
-                     '--label', f'clinic.qa.task={task_id}', '-p', f'127.0.0.1:{port}:3306',
+        require(run(['docker', 'volume', 'create', '--label', f'clinic.qa.owner={owner}', volume]),
+                'Cannot create owned QA volume')
+        volume_created = require(run(['docker', 'volume', 'inspect', '--format',
+                                      '{{ index .Labels "clinic.qa.owner" }}', volume]),
+                                 'Cannot verify QA volume ownership') == owner
+        if not volume_created:
+            raise RuntimeError('Refusing a QA volume not owned by this run')
+        container_id = require(run(['docker', 'create', '--pull=never', '--name', name,
+                     '--label', f'clinic.qa.task={task_id}', '--label', f'clinic.qa.owner={owner}',
+                     '-p', f'127.0.0.1:{port}:3306',
                      '-v', volume + ':/var/lib/mysql', '-e', 'MYSQL_ROOT_PASSWORD',
                      '-e', 'MYSQL_PASSWORD', '-e', 'MYSQL_USER', '-e', f'MYSQL_DATABASE={schemas["DB_URL"]}',
                      'mysql:8.4', '--character-set-server=utf8mb4', '--collation-server=utf8mb4_0900_ai_ci',
-                     '--default-time-zone=+00:00']), 'Cannot launch owned MySQL container')
+                     '--default-time-zone=+00:00']), 'Cannot create owned MySQL container')
+        require(run(['docker', 'start', container_id]), 'Cannot start owned MySQL container')
         started = evidence['created'] = True
         root_sql = ['docker', 'exec', '-i', name, 'sh', '-c',
                     'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql --protocol=TCP -h 127.0.0.1 -uroot -NB']
@@ -75,9 +88,8 @@ def main(task_id='S4-01B-FIX-01', concurrency_only=False):
             ready = run(root_sql, input='SELECT VERSION(), @@global.time_zone, @@collation_server;')
             if ready.returncode == 0:
                 version, timezone, collation = ready.stdout.strip().split('\t')
-                assert version.startswith('8.4.'), version
-                assert timezone == '+00:00', timezone
-                assert collation == 'utf8mb4_0900_ai_ci', collation
+                if not (version.startswith('8.4.') and timezone == '+00:00' and collation == 'utf8mb4_0900_ai_ci'):
+                    raise RuntimeError('Expected MySQL 8.4.x, UTC and utf8mb4_0900_ai_ci')
                 evidence['mysql_version'] = version
                 break
             time.sleep(2)
@@ -89,7 +101,7 @@ def main(task_id='S4-01B-FIX-01', concurrency_only=False):
         require(run(root_sql, input=sql), 'Cannot provision isolated QA schemas')
 
         gradle = ['cmd', '/c', str(BACKEND / 'gradlew.bat')] if os.name == 'nt' else ['sh', str(BACKEND / 'gradlew')]
-        tasks = ('mysqlTest',) * 3 if concurrency_only else ('test', 'mysqlTest')
+        tasks = ('mysqlTest',) * 3 if concurrency_only else ('mysqlTest',) if mysql_only else ('test', 'mysqlTest')
         for iteration, task in enumerate(tasks, 1):
             print(f'Running Gradle {task} (--rerun-tasks)', flush=True)
             selection = ['--tests', 'com.clinicmanagement.MySqlAppointmentConcurrencyTest'] if concurrency_only else []
@@ -102,8 +114,9 @@ def main(task_id='S4-01B-FIX-01', concurrency_only=False):
             require(result, f'{task} failed; see {output / (key + ".log")}')
             evidence[key] = junit(task)
             print(f'{key}: {evidence[key]}', flush=True)
-            assert evidence[key]['fail'] == evidence[key]['skipped'] == 0
-        if concurrency_only:
+            if evidence[key]['fail'] or evidence[key]['skipped']:
+                raise RuntimeError(f'{task} has failed or skipped tests')
+        if concurrency_only or mysql_only:
             evidence['status'] = 'PASS'
             return
         print('Running Gradle build (tests already rerun above)', flush=True)
@@ -115,28 +128,60 @@ def main(task_id='S4-01B-FIX-01', concurrency_only=False):
         require(result, f'Backend build failed; see {output / "build.log"}')
         evidence['build'] = 'PASS'
         evidence['status'] = 'PASS'
-    except Exception as error:
+    except BaseException as error:
         evidence.update(status='BLOCKED' if not started else 'FAIL', reason=str(error))
         raise
     finally:
-        if started:
-            evidence['stopped'] = run(['docker', 'stop', '--timeout', '30', name]).returncode == 0
+        had_error = sys.exc_info()[0] is not None
+        cleanup_errors = []
+        try:
+            if container_id:
+                evidence['stopped'] = run(['docker', 'stop', '--timeout', '30', container_id]).returncode == 0
+                if not evidence['stopped']:
+                    cleanup_errors.append('stop container')
+                if cleanup:
+                    evidence['container_removed'] = run(['docker', 'rm', container_id]).returncode == 0
+                    if not evidence['container_removed']:
+                        cleanup_errors.append('remove container')
+            if cleanup and volume_created:
+                evidence['volume_removed'] = run(['docker', 'volume', 'rm', volume]).returncode == 0
+                if not evidence['volume_removed']:
+                    cleanup_errors.append('remove volume')
+        except Exception:
+            cleanup_errors.append('Docker cleanup unavailable')
         evidence['migrations_unchanged'] = migration_hashes() == hashes
-        if not evidence['migrations_unchanged'] or (started and not evidence['stopped']):
+        if not evidence['migrations_unchanged'] or cleanup_errors:
             evidence['status'] = 'FAIL'
+        if cleanup_errors:
+            evidence['cleanup_errors'] = cleanup_errors
         (output / 'evidence.json').write_text(json.dumps(evidence, indent=2), encoding='utf-8')
+        summary = os.environ.get('GITHUB_STEP_SUMMARY')
+        if summary:
+            with open(summary, 'a', encoding='utf-8') as report:
+                report.write(f'### {task_id}: {evidence["status"]}\n\n')
+                for key, counts in evidence.items():
+                    if key in ('test', 'mysqlTest') or key.startswith('mysqlTest-'):
+                        report.write(f'- {key}: {counts["pass"]} passed, {counts["fail"]} failed, {counts["skipped"]} skipped\n')
+                report.write(f'- Migration hashes unchanged: {evidence["migrations_unchanged"]}\n')
+                if cleanup:
+                    report.write(f'- Owned resources removed: {evidence.get("container_removed", False) and evidence.get("volume_removed", False)}\n')
         print(f'Evidence: {output / "evidence.json"}', flush=True)
-        if started:
-            print(f'Created container: {name}; volume: {volume}; loopback port: {port}. Retained for inspection.', flush=True)
-        assert evidence['migrations_unchanged'], 'Migration bytes changed during verification'
-        if started and not evidence['stopped']:
-            raise RuntimeError('Could not stop owned QA container: ' + name)
+        if container_id or volume_created:
+            print(f'QA container: {name}; volume: {volume}; loopback port: {port}; cleanup={cleanup}.', flush=True)
+        if not had_error:
+            if not evidence['migrations_unchanged']:
+                raise RuntimeError('Migration bytes changed during verification')
+            if cleanup_errors:
+                raise RuntimeError('Owned QA cleanup failed: ' + ', '.join(cleanup_errors))
 
 
 if __name__ == '__main__':
     import argparse
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--task-id', default='S4-01B-FIX-01', choices=['S4-01B-FIX-01', 'S4-01B-FIX-03', 'S4-01B-FIX-03-INTEGRATION'])
-    parser.add_argument('--concurrency-only', action='store_true', help='Run the MySQL concurrency suite three times')
+    parser.add_argument('--task-id', default='S4-01B-FIX-01', choices=['S4-01B-FIX-01', 'S4-01B-FIX-03', 'S4-01B-FIX-03-INTEGRATION', 'S4-01B-FIX-06', 'S4-01B-FIX-06-CI'])
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument('--concurrency-only', action='store_true', help='Run the MySQL concurrency suite three times')
+    modes.add_argument('--mysql-only', action='store_true', help='Run all MySQL tests without repeating Unit/H2 or build')
+    parser.add_argument('--cleanup', action='store_true', help='Remove only this run\'s container and volume after testing')
     args = parser.parse_args()
-    main(args.task_id, args.concurrency_only)
+    main(args.task_id, args.concurrency_only, args.mysql_only, args.cleanup)

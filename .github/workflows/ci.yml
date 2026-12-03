@@ -38,9 +38,37 @@ jobs:
       - name: Build
         if: ${{ !cancelled() }}
         run: sh ./gradlew --no-daemon build
-      # mysqlTest is deliberately separate: basic CI needs no database or secrets.
-      # Enable a MySQL job only after provisioning a disposable container and
-      # verifying the complete mysqlTest suite against it.
+
+  mysql-integration:
+    name: MySQL 8.4 / integration and migrations
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      CLINIC_QA_OWNER: ${{ github.run_id }}-${{ github.run_attempt }}-mysql-integration
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+          cache-dependency-path: |
+            backend/*.gradle
+            backend/gradle/wrapper/gradle-wrapper.properties
+      - name: Prepare MySQL 8.4
+        run: docker pull mysql:8.4
+      - name: Runner lifecycle and failure checks
+        run: python3 -B -m unittest discover -s database/qa -p test_validate_s4_01b.py -v
+      - name: Full MySQL integration and migration tests
+        run: python3 database/qa/validate_s4_01b.py --task-id S4-01B-FIX-06-CI --mysql-only --cleanup
+      - name: Cleanup remaining resources owned by this job
+        if: ${{ always() }}
+        run: |
+          docker ps -aq --filter "label=clinic.qa.owner=$CLINIC_QA_OWNER" | xargs -r docker stop --timeout 30
+          docker ps -aq --filter "label=clinic.qa.owner=$CLINIC_QA_OWNER" | xargs -r docker rm
+          docker volume ls -q --filter "label=clinic.qa.owner=$CLINIC_QA_OWNER" | xargs -r docker volume rm
 
   frontend:
     name: Frontend Node 26.13.1
@@ -76,6 +104,57 @@ jobs:
       - name: Audit npm dependencies
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: npm audit --audit-level=moderate
+
+  playwright:
+    name: Playwright Chromium / default and Google mock
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "26.13.1"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install locked dependencies
+        id: install
+        run: npm ci
+      - name: Install locked Playwright Chromium and OS dependencies
+        id: browser
+        run: npx --no-install playwright install --with-deps chromium
+      - name: Discover default mock suite
+        id: default-list
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.browser.outcome == 'success' }}
+        run: npx --no-install playwright test --list
+      - name: Run default mock suite
+        id: default-tests
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.browser.outcome == 'success' }}
+        run: npm run test:e2e:mock
+      - name: Discover Google mock suite
+        id: google-list
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.browser.outcome == 'success' }}
+        run: npx --no-install playwright test -c playwright.google-auth.config.ts --list
+      - name: Run Google mock suite
+        id: google-tests
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.browser.outcome == 'success' }}
+        run: npx --no-install playwright test -c playwright.google-auth.config.ts
+      - name: Summarize mock suites
+        if: ${{ always() }}
+        run: |
+          {
+            echo '### Playwright mock suites'
+            echo '| Gate | Outcome |'
+            echo '| --- | --- |'
+            echo '| Default discovery | ${{ steps.default-list.outcome }} |'
+            echo '| Default execution | ${{ steps.default-tests.outcome }} |'
+            echo '| Google discovery | ${{ steps.google-list.outcome }} |'
+            echo '| Google execution | ${{ steps.google-tests.outcome }} |'
+          } >> "$GITHUB_STEP_SUMMARY"
 
   security:
     name: Security Scans (Secrets & Dependencies)
