@@ -71,9 +71,22 @@ class GoogleAuthIntegrationTest {
     }
 
     @BeforeEach
-    void cleanDatabase() {
+    void cleanDatabase() throws Exception {
+        try (var connection = jdbc.getDataSource().getConnection()) {
+            if (!"H2".equals(connection.getMetaData().getDatabaseProductName())) {
+                MySqlTestDatabase.requireIsolatedUrl(connection.getMetaData().getURL());
+            }
+        }
         jdbc.execute("DELETE FROM audit_logs");
+        jdbc.execute("DELETE FROM notifications");
+        jdbc.execute("DELETE FROM prescription_items");
+        jdbc.execute("DELETE FROM prescriptions");
+        jdbc.execute("DELETE FROM medical_records");
+        jdbc.execute("DELETE FROM appointments");
+        jdbc.execute("DELETE FROM doctor_schedules");
         jdbc.execute("DELETE FROM patients");
+        jdbc.execute("DELETE FROM doctors");
+        jdbc.execute("DELETE FROM specialties");
         jdbc.execute("DELETE FROM users");
     }
 
