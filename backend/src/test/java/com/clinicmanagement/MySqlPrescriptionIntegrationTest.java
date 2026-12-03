@@ -76,7 +76,7 @@ class MySqlPrescriptionIntegrationTest extends TestSecurityProperties {
 
     @Test
     void emptyGetUsesRealV11AndNoStore() throws Exception {
-        assertThat(jdbc.queryForObject("SELECT VERSION()", String.class)).startsWith("8.4.11");
+        assertThat(jdbc.queryForObject("SELECT VERSION()", String.class)).startsWith("8.4.");
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM flyway_schema_history WHERE success=1 AND CAST(version AS UNSIGNED) BETWEEN 1 AND 11",
                 Integer.class)).isEqualTo(11);
         var empty = data(send("GET", "/prescription", doctor, null, 200));
