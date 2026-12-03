@@ -35,7 +35,8 @@ class AuthServiceTest {
         String hash = UUID.randomUUID().toString();
         when(passwords.encode(anyString())).thenReturn(hash);
         AuthService auth = new AuthService(users, mock(PatientRepository.class), passwords, tokens,
-                Clock.systemUTC(), mock(AuditLogService.class), mock(GoogleIdTokenVerifier.class));
+                Clock.systemUTC(), mock(AuditLogService.class), mock(GoogleIdTokenVerifier.class),
+                mock(org.springframework.transaction.PlatformTransactionManager.class));
         when(users.findByEmail(email)).thenReturn(Optional.of(user));
         when(user.getId()).thenReturn(1L);
         when(user.getPasswordHash()).thenReturn(hash);
