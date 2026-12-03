@@ -76,6 +76,33 @@ Response có body thành công dùng `{"data": ...}`. **IMPLEMENTED D03/D04** ch
 
 ### 3.1 Authentication — IMPLEMENTED D02
 
+#### Google Sign-In — S4-01B-FIX-02
+
+`POST /api/v1/auth/google` (public), body `{ "idToken": "<Google ID token>" }`.
+Success uses the same `data` envelope, Bearer token and lifetime as LOCAL login.
+The backend verifies the token before opening the database transaction; frontend-supplied
+identity, provider or role fields are not trusted. Only ACTIVE PATIENT accounts may sign in.
+
+- The verified Google `sub` identifies an existing account. Email never selects a different
+  account or automatically links an existing LOCAL account. A changed email with the same
+  Sub keeps the original stored email, provider, password and Sub.
+- An unknown Sub with an unused canonical email creates one GOOGLE PATIENT and its profile
+  using the existing transaction and registration audit event.
+- Unknown Sub + existing unlinked LOCAL email: `409 GOOGLE_ACCOUNT_LINK_REQUIRED`.
+- Email linked to a different Sub, or existing Sub whose token email belongs to another User:
+  `409 GOOGLE_ACCOUNT_MISMATCH`.
+- Staff: `403 GOOGLE_LOGIN_NOT_ALLOWED`; disabled account: `401 INVALID_CREDENTIALS`.
+- Concurrent UNIQUE/locking conflicts: `409 GOOGLE_ACCOUNT_CONFLICT`; callers may retry.
+  Failed transactions roll back User, Patient and audit together and return no JWT.
+- Errors retain the existing Problem Details format (`status`, `code`, `detail`, `instance`)
+  and `Cache-Control: no-store`. Rejected linking leaves credentials and profiles unchanged.
+
+Existing LOCAL accounts with a previously stored Sub are preserved; this change does not
+remediate historical links or revoke existing credentials/sessions. Third-party email account
+creation policy is unchanged: `email_verified` alone does not prove current ownership of a
+non-Gmail/non-Workspace mailbox and never authorizes linking a LOCAL account.
+See [Google server token verification guidance](https://developers.google.com/identity/gsi/web/guides/verify-google-id-token).
+
 Chỉ có ba API auth dưới đây đã triển khai. Ví dụ dùng placeholder, không chứa mật khẩu/token thật.
 Register/login phải gửi `Content-Type: application/json`; không gửi Bearer cũ/hết hạn đến API public.
 Spring Security vẫn kiểm tra Bearer nếu client tự gửi header đó, kể cả trên route public.
