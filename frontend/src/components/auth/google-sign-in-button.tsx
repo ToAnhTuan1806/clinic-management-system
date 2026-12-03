@@ -40,6 +40,7 @@ function loadGoogleIdentityScript(): Promise<void> {
   if (window.google?.accounts?.id) return Promise.resolve()
   const existing = document.getElementById(GSI_SCRIPT_ID)
   if (existing) {
+    if (existing.dataset.gsiState === 'loaded') return Promise.resolve()
     return new Promise((resolve, reject) => {
       existing.addEventListener('load', () => resolve(), { once: true })
       existing.addEventListener(
@@ -55,8 +56,14 @@ function loadGoogleIdentityScript(): Promise<void> {
     script.src = GSI_SCRIPT_SRC
     script.async = true
     script.defer = true
-    script.onload = () => resolve()
-    script.onerror = () => reject(new Error('Google script load failed'))
+    script.onload = () => {
+      script.dataset.gsiState = 'loaded'
+      resolve()
+    }
+    script.onerror = () => {
+      script.remove()
+      reject(new Error('Google script load failed'))
+    }
     document.head.appendChild(script)
   })
 }
