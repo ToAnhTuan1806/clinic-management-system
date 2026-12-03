@@ -1,9 +1,11 @@
 package com.clinicmanagement.security;
 
 import com.clinicmanagement.exception.AuthApiException;
+import java.time.Clock;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.oauth2.core.DelegatingOAuth2TokenValidator;
@@ -25,11 +27,20 @@ public class NimbusGoogleIdTokenVerifier implements GoogleIdTokenVerifier {
     private static final int MAX_FULL_NAME_LENGTH = 120;
 
     private final String clientId;
+    private final String jwkSetUri;
+    private final Clock clock;
     private volatile JwtDecoder decoder;
 
+    @Autowired
     public NimbusGoogleIdTokenVerifier(
             @Value("${clinic.security.google.client-id:}") String clientId) {
+        this(clientId, GOOGLE_JWKS_URI, Clock.systemUTC());
+    }
+
+    NimbusGoogleIdTokenVerifier(String clientId, String jwkSetUri, Clock clock) {
         this.clientId = clientId == null ? "" : clientId.trim();
+        this.jwkSetUri = jwkSetUri;
+        this.clock = clock;
     }
 
     @Override
@@ -43,8 +54,8 @@ public class NimbusGoogleIdTokenVerifier implements GoogleIdTokenVerifier {
             String subject = jwt.getSubject();
             String email = jwt.getClaimAsString("email");
             Boolean emailVerified = jwt.getClaimAsBoolean("email_verified");
-            if (subject == null || subject.isBlank() || email == null || email.isBlank()
-                    || !Boolean.TRUE.equals(emailVerified)) {
+            if (jwt.getExpiresAt() == null || subject == null || subject.isBlank()
+                    || email == null || email.isBlank() || !Boolean.TRUE.equals(emailVerified)) {
                 throw invalidToken();
             }
             String normalizedEmail = email.trim().toLowerCase(Locale.ROOT);
@@ -65,9 +76,11 @@ public class NimbusGoogleIdTokenVerifier implements GoogleIdTokenVerifier {
         }
         synchronized (this) {
             if (decoder == null) {
-                NimbusJwtDecoder nimbus = NimbusJwtDecoder.withJwkSetUri(GOOGLE_JWKS_URI)
+                NimbusJwtDecoder nimbus = NimbusJwtDecoder.withJwkSetUri(jwkSetUri)
                         .jwsAlgorithm(SignatureAlgorithm.RS256)
                         .build();
+                JwtTimestampValidator timestampValidator = new JwtTimestampValidator();
+                timestampValidator.setClock(clock);
                 OAuth2TokenValidator<Jwt> issuerValidator = jwt -> {
                     String issuer = jwt.getClaimAsString("iss");
                     return issuer != null && ALLOWED_ISSUERS.contains(issuer)
@@ -81,7 +94,7 @@ public class NimbusGoogleIdTokenVerifier implements GoogleIdTokenVerifier {
                             : OAuth2TokenValidatorResult.failure(new OAuth2Error("invalid_token", "Invalid audience", null));
                 };
                 nimbus.setJwtValidator(new DelegatingOAuth2TokenValidator<>(
-                        new JwtTimestampValidator(), issuerValidator, audienceValidator));
+                        timestampValidator, issuerValidator, audienceValidator));
                 decoder = nimbus;
             }
             return decoder;
