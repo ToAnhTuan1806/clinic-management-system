@@ -15,7 +15,7 @@ import uuid
 from validate_d12 import BACKEND, ROOT, junit, migration_hashes
 
 
-def main():
+def main(task_id='S4-01B-FIX-01', concurrency_only=False):
     suffix = uuid.uuid4().hex[:12]
     name = 'clinic-s4-01b-' + suffix
     volume = name + '-data'
@@ -41,7 +41,7 @@ def main():
     output = BACKEND / 'build' / ('s4-01b-' + suffix)
     output.mkdir(parents=True)
     hashes = migration_hashes()
-    evidence = {'task': 'S4-01B-FIX-01', 'head': subprocess.check_output(
+    evidence = {'task': task_id, 'head': subprocess.check_output(
         ['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip(),
         'container': name, 'volume': volume, 'port': port, 'schemas': schemas,
         'created': False, 'migration_hashes': hashes}
@@ -63,7 +63,7 @@ def main():
             if run(['docker', kind, 'inspect', resource]).returncode == 0:
                 raise RuntimeError('Refusing an existing QA resource: ' + resource)
         require(run(['docker', 'run', '-d', '--pull=never', '--name', name,
-                     '--label', 'clinic.qa.task=S4-01B-FIX-01', '-p', f'127.0.0.1:{port}:3306',
+                     '--label', f'clinic.qa.task={task_id}', '-p', f'127.0.0.1:{port}:3306',
                      '-v', volume + ':/var/lib/mysql', '-e', 'MYSQL_ROOT_PASSWORD',
                      '-e', 'MYSQL_PASSWORD', '-e', 'MYSQL_USER', '-e', f'MYSQL_DATABASE={schemas["DB_URL"]}',
                      'mysql:8.4', '--character-set-server=utf8mb4', '--collation-server=utf8mb4_0900_ai_ci',
@@ -89,17 +89,23 @@ def main():
         require(run(root_sql, input=sql), 'Cannot provision isolated QA schemas')
 
         gradle = ['cmd', '/c', str(BACKEND / 'gradlew.bat')] if os.name == 'nt' else ['sh', str(BACKEND / 'gradlew')]
-        for task in ('test', 'mysqlTest'):
+        tasks = ('mysqlTest',) * 3 if concurrency_only else ('test', 'mysqlTest')
+        for iteration, task in enumerate(tasks, 1):
             print(f'Running Gradle {task} (--rerun-tasks)', flush=True)
-            result = run(gradle + ['--no-daemon', '--rerun-tasks', task])
+            selection = ['--tests', 'com.clinicmanagement.MySqlAppointmentConcurrencyTest'] if concurrency_only else []
+            result = run(gradle + ['--no-daemon', '--rerun-tasks', task] + selection)
             log = result.stdout + result.stderr
             for secret in (env['MYSQL_PASSWORD'], env['MYSQL_ROOT_PASSWORD']):
                 log = log.replace(secret, '[REDACTED]')
-            (output / (task + '.log')).write_text(log, encoding='utf-8')
-            require(result, f'{task} failed; see {output / (task + ".log")}')
-            evidence[task] = junit(task)
-            print(f'{task}: {evidence[task]}', flush=True)
-            assert evidence[task]['fail'] == evidence[task]['skipped'] == 0
+            key = f'{task}-{iteration}' if concurrency_only else task
+            (output / (key + '.log')).write_text(log, encoding='utf-8')
+            require(result, f'{task} failed; see {output / (key + ".log")}')
+            evidence[key] = junit(task)
+            print(f'{key}: {evidence[key]}', flush=True)
+            assert evidence[key]['fail'] == evidence[key]['skipped'] == 0
+        if concurrency_only:
+            evidence['status'] = 'PASS'
+            return
         print('Running Gradle build (tests already rerun above)', flush=True)
         result = run(gradle + ['--no-daemon', '--rerun-tasks', 'build', '-x', 'test'])
         log = result.stdout + result.stderr
@@ -128,4 +134,9 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--task-id', default='S4-01B-FIX-01', choices=['S4-01B-FIX-01', 'S4-01B-FIX-03', 'S4-01B-FIX-03-INTEGRATION'])
+    parser.add_argument('--concurrency-only', action='store_true', help='Run the MySQL concurrency suite three times')
+    args = parser.parse_args()
+    main(args.task_id, args.concurrency_only)

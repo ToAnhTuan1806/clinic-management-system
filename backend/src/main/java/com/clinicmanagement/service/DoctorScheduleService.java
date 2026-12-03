@@ -30,6 +30,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.annotation.Isolation;
 
 @Service
 @Transactional(readOnly = true)
@@ -172,7 +173,8 @@ public class DoctorScheduleService {
         return PageResponse.from(page.map(DoctorScheduleResponse::from));
     }
 
-    @Transactional
+    // Appointment queries after the doctor lock must see the preceding slot writer's commit.
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     @PreAuthorize("hasAnyRole('ADMIN','RECEPTIONIST')")
     public DoctorScheduleResponse patch(Long id, DoctorSchedulePatchRequest request) {
         if (request == null || request.isEmpty()) {
