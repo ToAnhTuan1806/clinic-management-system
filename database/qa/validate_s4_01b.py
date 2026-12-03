@@ -136,7 +136,7 @@ def main(task_id='S4-01B-FIX-01', concurrency_only=False):
 if __name__ == '__main__':
     import argparse
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--task-id', default='S4-01B-FIX-01', choices=['S4-01B-FIX-01', 'S4-01B-FIX-03'])
+    parser.add_argument('--task-id', default='S4-01B-FIX-01', choices=['S4-01B-FIX-01', 'S4-01B-FIX-03', 'S4-01B-FIX-03-INTEGRATION'])
     parser.add_argument('--concurrency-only', action='store_true', help='Run the MySQL concurrency suite three times')
     args = parser.parse_args()
     main(args.task_id, args.concurrency_only)
