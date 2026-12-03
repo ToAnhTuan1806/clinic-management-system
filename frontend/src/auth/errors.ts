@@ -112,9 +112,13 @@ export function normalizeAuthError(error: unknown): AuthApiError {
       fields,
     )
   }
-  if (code === 'GOOGLE_ACCOUNT_MISMATCH') {
+  if (
+    code === 'GOOGLE_ACCOUNT_MISMATCH' ||
+    code === 'GOOGLE_ACCOUNT_LINK_REQUIRED' ||
+    code === 'GOOGLE_ACCOUNT_CONFLICT'
+  ) {
     return new AuthApiError(
-      'Email này đã được liên kết với một tài khoản Google khác.',
+      'Không thể đăng nhập bằng Google với tài khoản này. Vui lòng sử dụng phương thức đăng nhập ban đầu hoặc liên hệ bộ phận hỗ trợ.',
       status,
       code,
       fields,

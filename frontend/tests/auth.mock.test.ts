@@ -65,6 +65,52 @@ function mockClient(
 afterEach(() => clearSession())
 
 describe('MOCK — auth API and transport', () => {
+  it.each([
+    'GOOGLE_ACCOUNT_LINK_REQUIRED',
+    'GOOGLE_ACCOUNT_MISMATCH',
+    'GOOGLE_ACCOUNT_CONFLICT',
+  ])(
+    'sanitizes Google account failure %s without storing a session',
+    async (code) => {
+      const api = createAuthApi(
+        mockClient(() => ({
+          status: 409,
+          body: {
+            code,
+            detail: 'INTERNAL ACCOUNT DATA',
+            accessToken: 'untrusted',
+          },
+        })),
+        mockAuthContract,
+      )
+      const error = await api
+        .loginWithGoogle('mock-credential')
+        .catch(normalizeAuthError)
+      expect(error).toMatchObject({
+        code,
+        status: 409,
+        message:
+          'Không thể đăng nhập bằng Google với tài khoản này. Vui lòng sử dụng phương thức đăng nhập ban đầu hoặc liên hệ bộ phận hỗ trợ.',
+      })
+      expect(getAuthSnapshot().accessToken).toBeNull()
+      expect(getAuthSnapshot().status).toBe('anonymous')
+    },
+  )
+
+  it('accepts Google success through the existing auth contract', async () => {
+    const candidate = crypto.randomUUID()
+    const api = createAuthApi(
+      mockClient((config) => {
+        expect(config.url).toBe('/api/v1/auth/google')
+        expect(JSON.parse(config.data)).toEqual({ idToken: 'mock-credential' })
+        expect(config.headers.has('Authorization')).toBe(false)
+        return { body: { data: { accessToken: candidate } } }
+      }),
+      mockAuthContract,
+    )
+    expect(await api.loginWithGoogle('mock-credential')).toBe(candidate)
+  })
+
   it('uses the exact requested endpoints and data envelope; /me receives candidate Bearer', async () => {
     const seen: string[] = []
     const candidate = crypto.randomUUID()
