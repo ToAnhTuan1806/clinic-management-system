@@ -3,6 +3,7 @@ package com.clinicmanagement.config;
 import com.clinicmanagement.exception.ApiProblems;
 import com.clinicmanagement.security.ActiveUserJwtConverter;
 import com.clinicmanagement.security.AuthRateLimitFilter;
+import com.clinicmanagement.security.ClientIpResolver;
 import jakarta.servlet.DispatcherType;
 import java.io.IOException;
 import java.util.List;
@@ -41,7 +42,10 @@ public class SecurityConfig {
             @Value("${clinic.security.rate-limit.enabled:true}") boolean rateLimitEnabled,
             @Value("${clinic.security.rate-limit.login-max-requests:10}") int loginMaxRequests,
             @Value("${clinic.security.rate-limit.register-max-requests:5}") int registerMaxRequests,
-            @Value("${clinic.security.rate-limit.window-seconds:60}") long rateLimitWindowSeconds) throws Exception {
+            @Value("${clinic.security.rate-limit.window-seconds:60}") long rateLimitWindowSeconds,
+            @Value("${clinic.security.trusted-proxy.enabled:false}") boolean trustedProxyEnabled,
+            @Value("${clinic.security.trusted-proxy.addresses:}") String trustedProxyAddresses) throws Exception {
+        ClientIpResolver clientIpResolver = ClientIpResolver.fromConfig(trustedProxyEnabled, trustedProxyAddresses);
         AuthenticationEntryPoint unauthorized = (request, response, exception) -> {
             response.setHeader(HttpHeaders.WWW_AUTHENTICATE, "Bearer");
             boolean supplied = request.getHeader(HttpHeaders.AUTHORIZATION) != null;
@@ -145,7 +149,7 @@ public class SecurityConfig {
                 .addFilterBefore(corsFilter(allowedOrigins, objectMapper), CsrfFilter.class)
                 .addFilterAfter(new AuthRateLimitFilter(
                         rateLimitEnabled, loginMaxRequests, registerMaxRequests,
-                        rateLimitWindowSeconds, objectMapper), CorsFilter.class)
+                        rateLimitWindowSeconds, objectMapper, clientIpResolver), CorsFilter.class)
                 .oauth2ResourceServer(resource -> resource
                         .jwt(jwt -> jwt.jwtAuthenticationConverter(converter))
                         .authenticationEntryPoint(unauthorized).accessDeniedHandler(forbidden))

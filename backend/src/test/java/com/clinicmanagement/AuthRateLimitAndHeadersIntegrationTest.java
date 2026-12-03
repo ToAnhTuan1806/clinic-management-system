@@ -63,6 +63,20 @@ class AuthRateLimitAndHeadersIntegrationTest {
         assertThat(throttled.headers().firstValue("Cache-Control")).contains("no-store");
         assertThat(throttled.body()).contains("\"code\":\"RATE_LIMIT_EXCEEDED\"");
         assertSecurityHeaders(throttled);
+
+        // Default config disables trusted-proxy mode: rotating spoofed headers cannot bypass 429 on login or google.
+        HttpResponse<String> spoofedGoogle = http.send(
+                HttpRequest.newBuilder(uri("/api/v1/auth/google"))
+                        .header("Content-Type", "application/json")
+                        .header("X-Real-IP", "203.0.113.99")
+                        .header("X-Forwarded-For", "203.0.113.98")
+                        .header("Forwarded", "for=203.0.113.97")
+                        .POST(HttpRequest.BodyPublishers.ofString("{\"idToken\":\"fake-token\"}"))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString());
+        assertThat(spoofedGoogle.statusCode()).isEqualTo(429);
+        assertThat(spoofedGoogle.body()).contains("\"code\":\"RATE_LIMIT_EXCEEDED\"");
+        assertSecurityHeaders(spoofedGoogle);
     }
 
     @Test
