@@ -11,7 +11,7 @@ CREATE TABLE IF NOT EXISTS notifications (
     read_at TIMESTAMP(6),
     CONSTRAINT uk_notifications_recipient_event UNIQUE(recipient_user_id, event_key),
     CONSTRAINT chk_notifications_type CHECK (event_type IN (
-      'APPOINTMENT_CREATED','APPOINTMENT_RESCHEDULED','APPOINTMENT_CANCELLED','APPOINTMENT_CONFIRMED')),
+      'APPOINTMENT_CREATED','APPOINTMENT_RESCHEDULED','APPOINTMENT_CANCELLED','APPOINTMENT_CONFIRMED','PAYMENT_RECEIVED')),
     CONSTRAINT chk_notifications_key CHECK (CHAR_LENGTH(TRIM(event_key)) > 0 AND event_key = TRIM(event_key)),
     CONSTRAINT chk_notifications_title CHECK (CHAR_LENGTH(TRIM(title)) > 0),
     CONSTRAINT chk_notifications_read CHECK (read_at IS NULL OR read_at >= created_at)

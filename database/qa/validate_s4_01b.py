@@ -16,7 +16,9 @@ import uuid
 from validate_d12 import BACKEND, ROOT, junit, migration_hashes
 
 
-def main(task_id='S4-01B-FIX-01', concurrency_only=False, mysql_only=False, cleanup=False):
+def main(task_id='S4-01B-FIX-01', concurrency_only=False, mysql_only=False, cleanup=False, test_classes=()):
+    if test_classes and not mysql_only:
+        raise ValueError('Targeted MySQL classes require --mysql-only')
     suffix = uuid.uuid4().hex[:12]
     name = 'clinic-s4-01b-' + suffix
     volume = name + '-data'
@@ -34,7 +36,7 @@ def main(task_id='S4-01B-FIX-01', concurrency_only=False, mysql_only=False, clea
 
     env = {key: value for key, value in os.environ.items()
            if not key.startswith(('DB_', 'D10_', 'D11_', 'D12_', 'D13_', 'D14_', 'S4_',
-                                  'SPRING_', 'JWT_', 'MYSQL_', 'COMPOSE_', 'CLINIC_', 'CORS_'))}
+                                  'SPRING_', 'JWT_', 'MYSQL_', 'COMPOSE_', 'CLINIC_', 'CLINICOS_', 'PAYOS_', 'CORS_'))}
     env.update(MYSQL_ROOT_PASSWORD=secrets.token_urlsafe(32), MYSQL_PASSWORD=secrets.token_urlsafe(32),
                MYSQL_USER='clinic_app', MYSQL_TEST_MIGRATIONS_LOCATION='classpath:db/migration')
     env.update(DB_USERNAME=env['MYSQL_USER'], DB_PASSWORD=env['MYSQL_PASSWORD'])
@@ -105,6 +107,8 @@ def main(task_id='S4-01B-FIX-01', concurrency_only=False, mysql_only=False, clea
         for iteration, task in enumerate(tasks, 1):
             print(f'Running Gradle {task} (--rerun-tasks)', flush=True)
             selection = ['--tests', 'com.clinicmanagement.MySqlAppointmentConcurrencyTest'] if concurrency_only else []
+            for test_class in test_classes:
+                selection += ['--tests', test_class]
             result = run(gradle + ['--no-daemon', '--rerun-tasks', task] + selection)
             log = result.stdout + result.stderr
             for secret in (env['MYSQL_PASSWORD'], env['MYSQL_ROOT_PASSWORD']):
@@ -178,10 +182,11 @@ def main(task_id='S4-01B-FIX-01', concurrency_only=False, mysql_only=False, clea
 if __name__ == '__main__':
     import argparse
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--task-id', default='S4-01B-FIX-01', choices=['S4-01B-FIX-01', 'S4-01B-FIX-03', 'S4-01B-FIX-03-INTEGRATION', 'S4-01B-FIX-06', 'S4-01B-FIX-06-CI'])
+    parser.add_argument('--task-id', default='S4-01B-FIX-01', choices=['S4-05-A', 'S4-01B-FIX-01', 'S4-01B-FIX-03', 'S4-01B-FIX-03-INTEGRATION', 'S4-01B-FIX-06', 'S4-01B-FIX-06-CI'])
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument('--concurrency-only', action='store_true', help='Run the MySQL concurrency suite three times')
     modes.add_argument('--mysql-only', action='store_true', help='Run all MySQL tests without repeating Unit/H2 or build')
+    parser.add_argument('--test-class', action='append', default=[], help='Target a MySQL JUnit class (requires --mysql-only)')
     parser.add_argument('--cleanup', action='store_true', help='Remove only this run\'s container and volume after testing')
     args = parser.parse_args()
-    main(args.task_id, args.concurrency_only, args.mysql_only, args.cleanup)
+    main(args.task_id, args.concurrency_only, args.mysql_only, args.cleanup, args.test_class)

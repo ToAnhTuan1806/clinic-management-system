@@ -111,6 +111,18 @@ class RunnerTest(unittest.TestCase):
         self.assertIn(['docker', 'rm', 'owned-container-id'], calls)
         self.assertIn(['docker', 'volume', 'rm', evidence['volume']], calls)
 
+    def test_targeted_mysql_preserves_filters_and_requires_mysql_only(self):
+        classes = ['com.clinicmanagement.MySqlPaymentTest', 'com.clinicmanagement.MySqlMigrationTest']
+        calls, evidence, error = self.exercise(mysql_only=True, cleanup=True, test_classes=classes)
+        self.assertIsNone(error)
+        gradle = next(args for args in calls if args[0] in ('cmd', 'sh'))
+        self.assertEqual(gradle[-4:], ['--tests', classes[0], '--tests', classes[1]])
+        self.assertTrue(evidence['container_removed'] and evidence['volume_removed'])
+        with patch.object(runner.subprocess, 'run') as command:
+            with self.assertRaises(ValueError):
+                runner.main(test_classes=classes)
+            command.assert_not_called()
+
     def test_quality_failures_are_nonzero_and_still_cleanup(self):
         for failure in ('test', 'reports', 'hashes', 'cleanup', 'test-and-cleanup', 'interrupt'):
             with self.subTest(failure=failure):

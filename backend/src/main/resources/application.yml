@@ -30,6 +30,14 @@ spring:
       fail-on-unknown-properties: true
 
 clinic:
+  payment:
+    provider: ${CLINICOS_PAYMENT_PROVIDER:DISABLED}
+    live-enabled: ${CLINICOS_PAYMENT_LIVE_ENABLED:false}
+    return-url: ${CLINICOS_PAYMENT_RETURN_URL:}
+    cancel-url: ${CLINICOS_PAYMENT_CANCEL_URL:}
+    worker:
+      enabled: ${CLINICOS_PAYMENT_WORKER_ENABLED:true}
+      delay-ms: ${CLINICOS_PAYMENT_WORKER_DELAY_MS:5000}
   checkout:
     enabled: ${CLINICOS_CHECKOUT_ENABLED:false}
     expiration:

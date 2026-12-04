@@ -259,3 +259,21 @@ financial reporting hoặc V17. Không phải full FR-15/16/17/18 acceptance và
 Payment persistence thuộc S4-05 chưa triển khai. Các đoạn S4-03 phía trên mô tả giới hạn package
 lịch sử; contract hiện hành xem [API](../API_CONTRACT.md#s4-04-a--appointment-checkout-foundation).
 Production gates và historical account inventory vẫn PENDING.
+
+## S4-05-A — Payment engine implementation scope
+
+Assigned Backend/DB scope: V17 payment orders, immutable verified cash receipts, durable webhook inbox,
+MOCK/PAYOS provider adapters, asynchronous leased operations and recovery, exact-deposit settlement,
+snapshot financial-owner reads, ADMIN reconciliation and review queue. This supersedes historical
+S4-04 statements that payment persistence is not implemented; it does not approve other roadmap work.
+
+Payment PAID means an exact verified deposit applied before the original ten-minute cutoff; appointment
+becomes PENDING. Wrong/partial/extra/late money remains receipt evidence and review metadata; no automatic
+partial aggregation, refund, appointment revival or confirmation. Replays never extend a hold or change price.
+Existing foundation holds have no backfilled order and cannot be used for payment. Financial ownership
+and payment notification recipients remain tied to the original owner snapshot after patient relinking.
+
+Mock is explicit DEV/QA/test only, uses synthetic non-bank QR text and no public credit endpoint.
+Live payment defaults disabled. SDK/stub and isolated database tests do not constitute real bank or payOS
+acceptance. Live payOS Acceptance **PENDING**; Production Acceptance **PENDING**; Frontend integration and
+cross review require the assigned reviewer. Refund/Billing belong to S4-06 and are not implemented here.

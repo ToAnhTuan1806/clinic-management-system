@@ -49,7 +49,7 @@ abstract class CheckoutHttpTestSupport extends TestSecurityProperties {
         try(var c=jdbc.getDataSource().getConnection()) {if(!c.getMetaData().getDatabaseProductName().equals("H2")) MySqlTestDatabase.requireIsolatedUrl(c.getMetaData().getURL());}
         ReflectionTestUtils.setField(gate,"enabled",true);
         clock.time.set(Instant.now().truncatedTo(ChronoUnit.SECONDS));
-        for(String t:List.of("audit_logs","notifications","prescription_items","prescriptions","medical_records","appointments","medical_services","doctor_schedules","patients","doctors","specialties","users")) jdbc.update("DELETE FROM "+t);
+        for(String t:List.of("payment_webhook_events","cash_receipts","payment_orders","audit_logs","notifications","prescription_items","prescriptions","medical_records","appointments","medical_services","doctor_schedules","patients","doctors","specialties","users")) jdbc.update("DELETE FROM "+t);
         for(Role role:Role.values()) jdbc.update("INSERT INTO users(id,email,password_hash,full_name,role,status,created_at,updated_at) VALUES(?,?,'synthetic-not-login','Synthetic checkout',?,'ACTIVE',?,?)",uid(role),"checkout-"+role.name().toLowerCase(Locale.ROOT)+"@example.invalid",role.name(),Timestamp.from(clock.instant()),Timestamp.from(clock.instant()));
         jdbc.update("INSERT INTO users(id,email,password_hash,full_name,role,status,created_at,updated_at) VALUES(9200,'checkout-other@example.invalid','synthetic-not-login','Synthetic other','PATIENT','ACTIVE',?,?)",Timestamp.from(clock.instant()),Timestamp.from(clock.instant()));
         for(int i=1;i<=2;i++) jdbc.update("INSERT INTO specialties(id,code,name,is_active,created_at,updated_at) VALUES(?,?,?,TRUE,?,?)",9100+i,"CO_SPEC_"+i,"Synthetic checkout specialty "+i,Timestamp.from(clock.instant()),Timestamp.from(clock.instant()));
@@ -61,7 +61,7 @@ abstract class CheckoutHttpTestSupport extends TestSecurityProperties {
     }
     @AfterEach void cleanup() {
         ReflectionTestUtils.setField(gate,"enabled",true);
-        for(String t:List.of("audit_logs","notifications","prescription_items","prescriptions","medical_records","appointments","medical_services")) jdbc.update("DELETE FROM "+t);
+        for(String t:List.of("payment_webhook_events","cash_receipts","payment_orders","audit_logs","notifications","prescription_items","prescriptions","medical_records","appointments","medical_services")) jdbc.update("DELETE FROM "+t);
     }
     protected static long uid(Role role){return 9101+role.ordinal();}
     protected Map<String,Object> request(String key){return new LinkedHashMap<>(Map.of("medicalServiceId","9101","scheduleId","9101","startAt",start.toString(),"requestKey",key,"reason","Synthetic request"));}
