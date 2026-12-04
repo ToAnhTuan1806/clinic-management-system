@@ -19,6 +19,7 @@ const Settings = lazy(() => import('@/pages/settings'))
 const Login = lazy(() => import('@/pages/login'))
 const Register = lazy(() => import('@/pages/register'))
 const Booking = lazy(() => import('@/pages/booking'))
+const BookingCheckout = lazy(() => import('@/pages/booking-checkout'))
 const Forbidden = lazy(() => import('@/pages/forbidden'))
 const NotFound = lazy(() => import('@/pages/not-found'))
 const Directory = lazy(() => import('@/pages/directory'))
@@ -46,8 +47,10 @@ function RouteEffects() {
             '/register': 'Đăng ký',
             '/forbidden': 'Không đủ quyền',
           }[pathname]
-        : (navigation.find((item) => item.path === pathname)?.label ??
-          'Không tìm thấy')
+        : pathname.startsWith('/booking/checkout/')
+          ? 'Giữ chỗ & Thanh toán'
+          : (navigation.find((item) => item.path === pathname)?.label ??
+            'Không tìm thấy')
     document.title = `${label} · ClinicOS`
     if (previous.current !== pathname) {
       document.getElementById('main-content')?.focus({ preventScroll: true })
@@ -134,6 +137,18 @@ export default function App() {
                         />
                       </Route>
                     ))}
+                    <Route
+                      element={
+                        <RoleGuard
+                          allowed={['PATIENT', 'RECEPTIONIST', 'ADMIN']}
+                        />
+                      }
+                    >
+                      <Route
+                        path="/booking/checkout/:appointmentId"
+                        element={<BookingCheckout />}
+                      />
+                    </Route>
                     <Route path="/forbidden" element={<Forbidden />} />
                     <Route path="*" element={<NotFound />} />
                   </Route>

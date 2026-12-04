@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useLocation } from 'react-router'
+import { isCheckoutEnabled } from '@/checkout/gateway'
 import {
   AlertCircle,
   Ban,
@@ -388,6 +389,12 @@ function AppointmentsWorkspace({ relatedId }: { relatedId: string | null }) {
   // Status Badge Styling
   const renderStatusBadge = (status: AppointmentStatus) => {
     switch (status) {
+      case 'AWAITING_PAYMENT':
+        return (
+          <Badge className="bg-orange-500/10 text-orange-700 dark:text-orange-300 border-orange-500/30">
+            {appointmentStatusLabels.AWAITING_PAYMENT}
+          </Badge>
+        )
       case 'CONFIRMED':
         return (
           <Badge className="bg-sky-500/10 text-sky-700 dark:text-sky-300 border-sky-500/30">
@@ -516,6 +523,7 @@ function AppointmentsWorkspace({ relatedId }: { relatedId: string | null }) {
             {(
               [
                 'ALL',
+                'AWAITING_PAYMENT',
                 'PENDING',
                 'CONFIRMED',
                 'CHECKED_IN',
@@ -754,6 +762,20 @@ function AppointmentsWorkspace({ relatedId }: { relatedId: string | null }) {
                   </div>
 
                   <div className="flex items-center gap-2">
+                    {app.status === 'AWAITING_PAYMENT' &&
+                      isCheckoutEnabled &&
+                      role !== 'DOCTOR' && (
+                        <Button
+                          asChild
+                          variant="outline"
+                          size="sm"
+                          className="gap-1.5 text-xs h-8"
+                        >
+                          <Link to={`/booking/checkout/${app.id}`}>
+                            <span>Xem phiên giữ chỗ</span>
+                          </Link>
+                        </Button>
+                      )}
                     {permissions.canChange && (
                       <Button
                         type="button"

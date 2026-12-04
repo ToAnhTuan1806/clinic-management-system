@@ -9,6 +9,7 @@ import {
 } from '@/schedule/model'
 
 export type AppointmentStatus =
+  | 'AWAITING_PAYMENT'
   | 'PENDING'
   | 'CONFIRMED'
   | 'CHECKED_IN'
@@ -134,6 +135,9 @@ export type BookingErrorCode =
   | 'VERSION_CONFLICT'
   | 'INVALID_STATE_TRANSITION'
   | 'APPOINTMENT_PAST'
+  | 'BOOKING_FLOW_CHANGED'
+  | 'PAYMENT_REQUIRED'
+  | 'PAYMENT_HOLD_EXPIRED'
   | 'UNAUTHORIZED'
   | 'FORBIDDEN'
   | 'NOT_FOUND'
@@ -170,6 +174,12 @@ export function bookingErrorMessage(code: BookingErrorCode): string {
       return 'Không thể thay đổi hoặc hủy cuộc hẹn ở trạng thái hiện tại (409 Conflict).'
     case 'APPOINTMENT_PAST':
       return 'Không thể thay đổi hoặc hủy cuộc hẹn đã bắt đầu hoặc đã qua thời gian khám.'
+    case 'BOOKING_FLOW_CHANGED':
+      return 'Quy trình đặt lịch đã chuyển sang đặt lịch theo dịch vụ. Vui lòng tải lại trang để đặt lịch.'
+    case 'PAYMENT_REQUIRED':
+      return 'Lịch hẹn đang chờ thanh toán đặt cọc nên chưa thể thực hiện thao tác này.'
+    case 'PAYMENT_HOLD_EXPIRED':
+      return 'Thời gian giữ chỗ thanh toán đã hết hạn. Vui lòng chọn lại khung giờ khám mới.'
     case 'VALIDATION_FAILED':
       return 'Thông tin đặt lịch không hợp lệ. Vui lòng kiểm tra lại.'
     case 'UNAUTHORIZED':
@@ -197,6 +207,7 @@ export function bookingMessage(error: unknown): string {
 }
 
 export const appointmentStatusLabels: Record<AppointmentStatus, string> = {
+  AWAITING_PAYMENT: 'Chờ thanh toán',
   PENDING: 'Chờ xác nhận',
   CONFIRMED: 'Đã xác nhận',
   CHECKED_IN: 'Đã tiếp đón',
@@ -340,8 +351,12 @@ export function canChangeOrCancelAppointment(
     }
   }
 
-  // Only PENDING and CONFIRMED appointments can be modified
-  if (appointment.status !== 'PENDING' && appointment.status !== 'CONFIRMED') {
+  // AWAITING_PAYMENT cannot be rescheduled, but authorized cancellation before startAt is allowed (no refund).
+  if (
+    appointment.status !== 'AWAITING_PAYMENT' &&
+    appointment.status !== 'PENDING' &&
+    appointment.status !== 'CONFIRMED'
+  ) {
     return {
       canChange: false,
       canCancel: false,
@@ -356,6 +371,15 @@ export function canChangeOrCancelAppointment(
       canChange: false,
       canCancel: false,
       reason: 'Cuộc hẹn đã bắt đầu hoặc đã qua thời gian khám.',
+    }
+  }
+
+  if (appointment.status === 'AWAITING_PAYMENT') {
+    return {
+      canChange: false,
+      canCancel: true,
+      reason:
+        'Lịch khám đang chờ thanh toán đặt cọc nên không thể đổi khung giờ; chỉ có thể hủy phiên giữ chỗ.',
     }
   }
 

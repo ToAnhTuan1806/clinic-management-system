@@ -72,7 +72,11 @@ export function Header() {
         />
         <span className="truncate font-medium">
           {current?.label ??
-            (pathname === '/forbidden' ? 'Không đủ quyền' : 'Không tìm thấy')}
+            (pathname.startsWith('/booking/checkout/')
+              ? 'Giữ chỗ & Thanh toán'
+              : pathname === '/forbidden'
+                ? 'Không đủ quyền'
+                : 'Không tìm thấy')}
         </span>
       </div>
       <div className="ml-auto flex shrink-0 items-center gap-2 sm:gap-5">

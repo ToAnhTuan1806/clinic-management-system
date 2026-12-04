@@ -8,5 +8,7 @@ interface ImportMetaEnv {
   readonly VITE_BOOKING_MOCK?: string
   readonly VITE_PATIENT_MOCK?: string
   readonly VITE_SERVICE_CATALOG_MOCK?: string
+  readonly VITE_CHECKOUT_ENABLED?: string
+  readonly VITE_CHECKOUT_MOCK?: string
   readonly VITE_D13_API_READY?: string
 }

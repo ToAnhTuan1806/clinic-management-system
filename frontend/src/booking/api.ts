@@ -1,4 +1,5 @@
 import type { AxiosError, AxiosInstance } from 'axios'
+import { AuthApiError } from '@/auth/errors'
 import { validId } from '@/schedule/model'
 import {
   BookingError,
@@ -54,6 +55,7 @@ const data = (body: unknown): unknown => {
 export function decodeAppointment(value: unknown): Appointment {
   const row = object(value)
   const statusValues: AppointmentStatus[] = [
+    'AWAITING_PAYMENT',
     'PENDING',
     'CONFIRMED',
     'CHECKED_IN',
@@ -221,9 +223,32 @@ export function decodeAppointment(value: unknown): Appointment {
 }
 
 function handleBookingError(error: unknown): never {
+  if (error instanceof BookingError) throw error
+  if (error instanceof AuthApiError) {
+    const code = error.code.toUpperCase()
+    if (error.status === 409) {
+      if (code === 'BOOKING_FLOW_CHANGED')
+        throw new BookingError('BOOKING_FLOW_CHANGED', 409)
+      if (code === 'PAYMENT_REQUIRED')
+        throw new BookingError('PAYMENT_REQUIRED', 409)
+      if (code === 'PAYMENT_HOLD_EXPIRED')
+        throw new BookingError('PAYMENT_HOLD_EXPIRED', 409)
+      if (code.includes('VERSION_CONFLICT'))
+        throw new BookingError('VERSION_CONFLICT', 409)
+      if (code.includes('INVALID_STATE'))
+        throw new BookingError('INVALID_STATE_TRANSITION', 409)
+      throw new BookingError('SLOT_UNAVAILABLE', 409)
+    }
+    if (error.status === 401) throw new BookingError('UNAUTHORIZED', 401)
+    if (error.status === 403) throw new BookingError('FORBIDDEN', 403)
+    if (error.status === 404) throw new BookingError('NOT_FOUND', 404)
+    if (error.status === 400 || error.status === 422)
+      throw new BookingError('VALIDATION_FAILED', error.status)
+    if (error.status === 0) throw new BookingError('NETWORK_ERROR', 0)
+    throw new BookingError('UNKNOWN_ERROR', error.status)
+  }
   const axiosErr = error as AxiosError<Record<string, unknown>>
   if (!axiosErr.response) {
-    if (error instanceof BookingError) throw error
     if (axiosErr.code === 'ERR_NETWORK' || !navigator.onLine) {
       throw new BookingError('NETWORK_ERROR', 0)
     }
@@ -240,6 +265,15 @@ function handleBookingError(error: unknown): never {
   const detailStr = String(detail || '').toLowerCase()
 
   if (status === 409) {
+    if (codeStr === 'BOOKING_FLOW_CHANGED') {
+      throw new BookingError('BOOKING_FLOW_CHANGED', 409)
+    }
+    if (codeStr === 'PAYMENT_REQUIRED') {
+      throw new BookingError('PAYMENT_REQUIRED', 409)
+    }
+    if (codeStr === 'PAYMENT_HOLD_EXPIRED') {
+      throw new BookingError('PAYMENT_HOLD_EXPIRED', 409)
+    }
     if (
       codeStr.includes('VERSION_CONFLICT') ||
       detailStr.includes('version') ||
