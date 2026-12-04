@@ -4,13 +4,13 @@ import {
   AlertCircle,
   CalendarDays,
   CheckCircle2,
-  Clock,
-  Info,
+  CreditCard,
   RefreshCw,
 } from 'lucide-react'
 import { useAuth } from '@/auth/context'
 import { appointmentStatusLabels } from '@/booking/model'
 import { LoadingState } from '@/components/page-states'
+import { PaymentStatusPanel } from '@/components/payment/payment-status-panel'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -24,6 +24,17 @@ import {
   type CheckoutSnapshot,
 } from '@/checkout/model'
 import { useHoldCountdown } from '@/checkout/use-hold-countdown'
+import { isPaymentEnabled, paymentGateway } from '@/payment/gateway'
+import {
+  acknowledgePendingPriceAck,
+  getPendingPriceAck,
+  hasUntrustedReturnParams,
+  paymentErrorMessage,
+  recordPendingPriceAck,
+  shouldPollPayment,
+  type PaymentOrder,
+} from '@/payment/model'
+import { usePaymentPolling } from '@/payment/use-payment-polling'
 import {
   formatVnDateFull,
   formatVnTimeRange,
@@ -46,6 +57,7 @@ function BookingCheckoutWorkspace({
 }: {
   appointmentId: string
 }) {
+  const { version: sessionVersion } = useAuth()
   const location = useLocation()
   const navState = location.state as {
     snapshot?: CheckoutSnapshot
@@ -57,30 +69,50 @@ function BookingCheckoutWorkspace({
     navState?.snapshot?.appointmentId === appointmentId
       ? navState.snapshot
       : null
-  const priceChangedSinceSelection = Boolean(
+  if (
     initialSnapshot &&
     navState?.displayedPriceVnd &&
-    navState?.displayedDepositVnd &&
-    (navState.displayedPriceVnd !== initialSnapshot.priceVnd ||
-      navState.displayedDepositVnd !== initialSnapshot.depositVnd),
-  )
+    navState?.displayedDepositVnd
+  ) {
+    recordPendingPriceAck(sessionVersion, appointmentId, {
+      displayedPriceVnd: navState.displayedPriceVnd,
+      displayedDepositVnd: navState.displayedDepositVnd,
+      snapshotPriceVnd: initialSnapshot.priceVnd,
+      snapshotDepositVnd: initialSnapshot.depositVnd,
+    })
+  }
+  const storedPriceAck = getPendingPriceAck(sessionVersion, appointmentId)
+  const priceChangedSinceSelection = Boolean(storedPriceAck)
+  const hasReturnParams = hasUntrustedReturnParams(location.search)
 
   const [snapshot, setSnapshot] = useState<CheckoutSnapshot | null>(
     initialSnapshot,
   )
   const [snapshotRev, setSnapshotRev] = useState(0)
+  const [payment, setPayment] = useState<PaymentOrder | null>(null)
+  const [paymentError, setPaymentError] = useState('')
+  const [priceAcknowledged, setPriceAcknowledged] = useState(
+    !storedPriceAck || storedPriceAck.acknowledged,
+  )
   const [loading, setLoading] = useState(!initialSnapshot)
   const [refreshing, setRefreshing] = useState(false)
   const [verifyingExpiry, setVerifyingExpiry] = useState(false)
+  const [verifyingReturn, setVerifyingReturn] = useState(hasReturnParams)
   const [error, setError] = useState('')
+
   const controllerRef = useRef<AbortController | null>(null)
   const seqRef = useRef(0)
 
-  const fetchSnapshot = useCallback(
+  const fetchAll = useCallback(
     async ({
       background = false,
       expiryCheck = false,
-    }: { background?: boolean; expiryCheck?: boolean } = {}) => {
+      knownPaymentId,
+    }: {
+      background?: boolean
+      expiryCheck?: boolean
+      knownPaymentId?: string
+    } = {}) => {
       if (!isCheckoutEnabled) return
       controllerRef.current?.abort()
       const controller = new AbortController()
@@ -100,6 +132,24 @@ function BookingCheckoutWorkspace({
         if (controller.signal.aborted || seq !== seqRef.current) return
         setSnapshot(fresh)
         setSnapshotRev((v) => v + 1)
+
+        if (isPaymentEnabled && hasDeposit(fresh.depositVnd)) {
+          setPaymentError('')
+          try {
+            const freshPayment = knownPaymentId
+              ? await paymentGateway.get(knownPaymentId, controller.signal)
+              : await paymentGateway.getByAppointment(
+                  appointmentId,
+                  controller.signal,
+                )
+            if (controller.signal.aborted || seq !== seqRef.current) return
+            setPayment(freshPayment)
+            setSnapshotRev((v) => v + 1)
+          } catch (payErr) {
+            if (controller.signal.aborted || seq !== seqRef.current) return
+            setPaymentError(paymentErrorMessage(payErr))
+          }
+        }
       } catch (err) {
         if (controller.signal.aborted || seq !== seqRef.current) return
         setError(checkoutErrorMessage(err))
@@ -108,15 +158,17 @@ function BookingCheckoutWorkspace({
           setLoading(false)
           setRefreshing(false)
           setVerifyingExpiry(false)
+          setVerifyingReturn(false)
         }
       }
     },
     [appointmentId],
   )
 
-  // Always recover via GET on reload (no initialSnapshot); never re-POST!
+  // Always recover checkout snapshot via GET on reload or return URL (never re-POST!)
   useEffect(() => {
-    if (!isCheckoutEnabled || initialSnapshot) return
+    if (!isCheckoutEnabled) return
+    if (initialSnapshot && !hasReturnParams) return
     const controller = new AbortController()
     controllerRef.current = controller
     const seq = ++seqRef.current
@@ -132,26 +184,104 @@ function BookingCheckoutWorkspace({
         if (controller.signal.aborted || seq !== seqRef.current) return
         setError(checkoutErrorMessage(err))
         setLoading(false)
+        setVerifyingReturn(false)
       })
     return () => {
       controller.abort()
     }
-  }, [appointmentId, initialSnapshot])
+  }, [appointmentId, initialSnapshot, hasReturnParams])
 
-  const isAwaitingPayment = snapshot?.status === 'AWAITING_PAYMENT'
+  // Load atomic backend-created PaymentOrder for positive-deposit checkouts (GET only; never creates orders!)
+  const needsPayment = Boolean(
+    isCheckoutEnabled &&
+    isPaymentEnabled &&
+    snapshot &&
+    hasDeposit(snapshot.depositVnd),
+  )
+  const paymentLoading = needsPayment && !payment && !paymentError
+
+  useEffect(() => {
+    if (!needsPayment) return
+    const controller = new AbortController()
+    void paymentGateway
+      .getByAppointment(appointmentId, controller.signal)
+      .then((order) => {
+        if (controller.signal.aborted) return
+        setPayment(order)
+        setPaymentError('')
+        setSnapshotRev((v) => v + 1)
+        setVerifyingReturn(false)
+      })
+      .catch((err) => {
+        if (controller.signal.aborted) return
+        setPaymentError(paymentErrorMessage(err))
+        setVerifyingReturn(false)
+      })
+    return () => {
+      controller.abort()
+    }
+  }, [appointmentId, needsPayment])
+
+  const effectiveStatus = payment?.appointmentStatus ?? snapshot?.status
+  const effectiveServerNow = payment?.serverNow ?? snapshot?.serverNow ?? null
+  const effectiveHoldExpiresAt =
+    payment?.holdExpiresAt ?? snapshot?.holdExpiresAt ?? null
+  const isAwaitingPayment = effectiveStatus === 'AWAITING_PAYMENT'
+
   const countdown = useHoldCountdown({
-    active: Boolean(isAwaitingPayment && snapshot?.holdExpiresAt),
-    serverNow: snapshot?.serverNow ?? null,
-    holdExpiresAt: snapshot?.holdExpiresAt ?? null,
-    snapshotKey: `${snapshot?.appointmentId ?? ''}:${snapshot?.version ?? 0}:${snapshotRev}`,
+    active: Boolean(
+      isAwaitingPayment && effectiveHoldExpiresAt && payment?.status !== 'PAID',
+    ),
+    serverNow: effectiveServerNow,
+    holdExpiresAt: effectiveHoldExpiresAt,
+    snapshotKey: `${snapshot?.appointmentId ?? ''}:${payment?.id ?? ''}:${payment?.version ?? snapshot?.version ?? 0}:${snapshotRev}`,
     onExpire: () => {
-      void fetchSnapshot({ background: true, expiryCheck: true })
+      void fetchAll({
+        background: true,
+        expiryCheck: true,
+        knownPaymentId: payment?.id,
+      })
     },
     onTabVisible: () => {
-      if (isAwaitingPayment) {
-        void fetchSnapshot({ background: true })
+      if (isAwaitingPayment && payment?.status !== 'PAID') {
+        void fetchAll({ background: true, knownPaymentId: payment?.id })
       }
     },
+  })
+
+  // Non-overlapping GET /payments/{id} polling with backoff & visibility awareness
+  const activePaymentId = payment?.id ?? ''
+  const pollPayment = useCallback(
+    async (signal: AbortSignal) => {
+      if (!activePaymentId) return
+      const freshPayment = await paymentGateway.get(activePaymentId, signal)
+      if (signal.aborted) return
+      setPayment(freshPayment)
+      setPaymentError('')
+      setSnapshotRev((v) => v + 1)
+      setSnapshot((prev) =>
+        prev && freshPayment.appointmentStatus !== prev.status
+          ? {
+              ...prev,
+              status: freshPayment.appointmentStatus,
+              holdExpiresAt: freshPayment.holdExpiresAt,
+              serverNow: freshPayment.serverNow,
+            }
+          : prev,
+      )
+    },
+    [activePaymentId],
+  )
+
+  usePaymentPolling({
+    enabled: Boolean(
+      needsPayment &&
+      payment?.id &&
+      shouldPollPayment(payment, countdown.expired),
+    ),
+    operationStatus: payment?.operationStatus,
+    pollKey: `${payment?.id ?? ''}:${payment?.operationStatus ?? ''}`,
+    onPoll: pollPayment,
   })
 
   if (!isCheckoutEnabled) {
@@ -193,7 +323,7 @@ function BookingCheckoutWorkspace({
           <Button
             type="button"
             variant="outline"
-            onClick={() => void fetchSnapshot({ background: false })}
+            onClick={() => void fetchAll({ background: false })}
             className="gap-1.5"
           >
             <RefreshCw className="size-4" aria-hidden="true" />
@@ -211,7 +341,8 @@ function BookingCheckoutWorkspace({
   const remainingVnd = checkoutRemainingVnd(snapshot)
   const isZeroDepositPending =
     snapshot.status === 'PENDING' && !hasDeposit(snapshot.depositVnd)
-  const isCancelledOrExpired = snapshot.status === 'CANCELLED'
+  const isPaid = payment?.status === 'PAID'
+  const isCancelledOrExpired = effectiveStatus === 'CANCELLED' && !isPaid
 
   return (
     <div className="space-y-6">
@@ -223,31 +354,37 @@ function BookingCheckoutWorkspace({
           <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">
             {isZeroDepositPending
               ? 'Đặt lịch thành công'
-              : isAwaitingPayment
-                ? 'Đang giữ chỗ — Chờ thanh toán'
-                : isCancelledOrExpired
-                  ? 'Phiên giữ chỗ đã hết hạn hoặc đã hủy'
-                  : 'Chi tiết phiên đặt lịch'}
+              : isPaid
+                ? 'Đã thanh toán tiền đặt cọc'
+                : isAwaitingPayment
+                  ? 'Đang giữ chỗ — Thanh toán đặt cọc'
+                  : isCancelledOrExpired
+                    ? 'Phiên giữ chỗ đã hết hạn hoặc đã hủy'
+                    : 'Chi tiết phiên đặt lịch'}
           </h1>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Badge
             variant={
-              isZeroDepositPending
+              isZeroDepositPending || isPaid
                 ? 'default'
                 : isAwaitingPayment
                   ? 'outline'
                   : 'secondary'
             }
           >
-            {appointmentStatusLabels[snapshot.status] || snapshot.status}
+            {appointmentStatusLabels[effectiveStatus ?? snapshot.status] ||
+              effectiveStatus ||
+              snapshot.status}
           </Badge>
           <Button
             type="button"
             variant="outline"
             size="sm"
             disabled={refreshing}
-            onClick={() => void fetchSnapshot({ background: true })}
+            onClick={() =>
+              void fetchAll({ background: true, knownPaymentId: payment?.id })
+            }
             className="gap-1.5"
           >
             <RefreshCw
@@ -266,31 +403,29 @@ function BookingCheckoutWorkspace({
         </Alert>
       )}
 
-      {/* INT-CO07: Explicit notice when authoritative checkout snapshot differs from previously displayed price */}
-      {priceChangedSinceSelection &&
-        navState?.displayedPriceVnd &&
-        navState?.displayedDepositVnd && (
-          <Alert variant="destructive" role="alert">
-            <AlertCircle className="size-4" aria-hidden="true" />
-            <AlertDescription>
-              Giá hoặc tiền đặt cọc đã thay đổi trên máy chủ so với lúc chọn
-              dịch vụ (Giá:{' '}
-              <strong className="tabular-nums">
-                {formatVndCurrency(navState.displayedPriceVnd)} →{' '}
-                {formatVndCurrency(snapshot.priceVnd)}
-              </strong>
-              , Đặt cọc:{' '}
-              <strong className="tabular-nums">
-                {formatVndCurrency(navState.displayedDepositVnd)} →{' '}
-                {formatVndCurrency(snapshot.depositVnd)}
-              </strong>
-              ). Hệ thống không tự xác nhận thanh toán; vui lòng kiểm tra lại
-              mức phí mới hoặc hủy phiên giữ chỗ nếu không đồng ý.
-            </AlertDescription>
-          </Alert>
-        )}
+      {/* Explicit price-change alert before showing payment instructions */}
+      {priceChangedSinceSelection && storedPriceAck && (
+        <Alert variant="destructive" role="alert">
+          <AlertCircle className="size-4" aria-hidden="true" />
+          <AlertDescription>
+            Giá hoặc tiền đặt cọc đã thay đổi trên máy chủ so với lúc chọn dịch
+            vụ (Giá:{' '}
+            <strong className="tabular-nums">
+              {formatVndCurrency(storedPriceAck.displayedPriceVnd)} →{' '}
+              {formatVndCurrency(snapshot.priceVnd)}
+            </strong>
+            , Đặt cọc:{' '}
+            <strong className="tabular-nums">
+              {formatVndCurrency(storedPriceAck.displayedDepositVnd)} →{' '}
+              {formatVndCurrency(snapshot.depositVnd)}
+            </strong>
+            ). Hệ thống không tự xác nhận thanh toán; vui lòng kiểm tra lại mức
+            phí mới hoặc hủy phiên giữ chỗ nếu không đồng ý.
+          </AlertDescription>
+        </Alert>
+      )}
 
-      {/* Zero-deposit PENDING confirmation (FE-CO09) */}
+      {/* Zero-deposit PENDING confirmation (FE-PAY04) */}
       {isZeroDepositPending && (
         <Alert role="status">
           <CheckCircle2
@@ -305,63 +440,76 @@ function BookingCheckoutWorkspace({
         </Alert>
       )}
 
-      {/* Positive-deposit AWAITING_PAYMENT hold panel (FE-CO10, FE-CO11, FE-CO13) */}
-      {isAwaitingPayment && (
-        <Card
-          className={`p-5 ${
-            countdown.expired
-              ? 'border-destructive/50 bg-destructive/5'
-              : countdown.warning
-                ? 'border-amber-500/50 bg-amber-500/5'
-                : 'border-primary/40 bg-primary/5'
-          }`}
-        >
-          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-            <div className="space-y-1">
-              <div className="flex items-center gap-2 text-sm font-semibold">
-                <Clock className="size-4" aria-hidden="true" />
-                <span>
-                  {countdown.expired
-                    ? verifyingExpiry
-                      ? 'Đang xác minh trạng thái giữ chỗ từ máy chủ...'
-                      : 'Thời gian giữ chỗ trên bộ đếm đã kết thúc'
-                    : 'Thời gian giữ chỗ còn lại'}
-                </span>
-              </div>
-              <p className="text-xs text-muted-foreground">
-                {countdown.expired
-                  ? 'Hệ thống đang chờ máy chủ xác nhận trạng thái mới nhất. Vui lòng làm mới hoặc chọn lại khung giờ nếu giữ chỗ đã hết hạn.'
-                  : 'Khung giờ đang được tạm giữ cho bạn. Không làm mới thời gian giữ chỗ khi tải lại trang.'}
-              </p>
-            </div>
-            <div
-              role="timer"
-              aria-live="polite"
-              aria-label="Thời gian giữ chỗ còn lại"
-              className="rounded-xl border bg-background px-4 py-2 text-center font-mono text-2xl font-bold tabular-nums"
-            >
-              {countdown.formatted}
-            </div>
-          </div>
-
-          <div className="mt-4 flex items-start gap-2.5 rounded-lg border bg-background/80 p-3 text-xs leading-relaxed text-muted-foreground">
-            <Info
-              className="mt-0.5 size-4 shrink-0 text-primary"
-              aria-hidden="true"
-            />
-            <p>
-              <strong>Hướng dẫn thanh toán (S4-05):</strong> Cổng thanh toán QR
-              sẽ được tích hợp ở giai đoạn tiếp theo. Ở giai đoạn hiện tại, lịch
-              khám giữ nguyên trạng thái <strong>Chờ thanh toán</strong> và hệ
-              thống không tự xác nhận thanh toán khi chưa có phản hồi từ máy
-              chủ.
-            </p>
-          </div>
-        </Card>
+      {/* Positive-deposit QR Payment Section (FE-PAY05–FE-PAY14) */}
+      {hasDeposit(snapshot.depositVnd) && !isPaymentEnabled && (
+        <Alert variant="destructive" role="alert">
+          <AlertCircle className="size-4" aria-hidden="true" />
+          <AlertDescription>
+            Chức năng thanh toán đặt cọc trực tuyến chưa được kích hoạt trên môi
+            trường này. Vui lòng liên hệ lễ tân để được hỗ trợ hoàn tất lịch
+            khám.
+          </AlertDescription>
+        </Alert>
       )}
 
-      {/* Expired / Cancelled Hold notice (FE-CO13) */}
-      {isCancelledOrExpired && (
+      {needsPayment && (
+        <div className="space-y-4">
+          {paymentLoading && !payment && (
+            <LoadingState demo={paymentGateway.mode === 'mock'} />
+          )}
+
+          {paymentError && (
+            <Alert variant="destructive" role="alert">
+              <AlertCircle className="size-4" aria-hidden="true" />
+              <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
+                <span>{paymentError}</span>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={refreshing}
+                  onClick={() =>
+                    void fetchAll({
+                      background: true,
+                      knownPaymentId: payment?.id,
+                    })
+                  }
+                >
+                  Thử lại
+                </Button>
+              </AlertDescription>
+            </Alert>
+          )}
+
+          {payment && (
+            <PaymentStatusPanel
+              payment={payment}
+              countdown={countdown}
+              verifyingExpiry={verifyingExpiry}
+              verifyingReturn={verifyingReturn}
+              refreshing={refreshing}
+              onRefresh={() =>
+                void fetchAll({
+                  background: true,
+                  knownPaymentId: payment.id,
+                })
+              }
+              priceAckRequired={
+                priceChangedSinceSelection && !priceAcknowledged
+              }
+              onAcknowledgePrice={() => {
+                acknowledgePendingPriceAck(sessionVersion, appointmentId)
+                setPriceAcknowledged(true)
+              }}
+              showDetailLink
+              isMockGateway={paymentGateway.mode === 'mock'}
+            />
+          )}
+        </div>
+      )}
+
+      {/* Fallback Expired / Cancelled Hold notice when no payment object is loaded */}
+      {isCancelledOrExpired && !payment && (
         <Alert variant="destructive" role="alert">
           <AlertCircle className="size-4" aria-hidden="true" />
           <AlertDescription className="space-y-2">
@@ -444,6 +592,14 @@ function BookingCheckoutWorkspace({
             Xem danh sách lịch hẹn
           </Link>
         </Button>
+        {isPaymentEnabled && (
+          <Button asChild variant="outline" className="gap-1.5">
+            <Link to="/payments">
+              <CreditCard className="size-4" aria-hidden="true" />
+              Lịch sử thanh toán
+            </Link>
+          </Button>
+        )}
         <Button asChild variant={isCancelledOrExpired ? 'default' : 'ghost'}>
           <Link to="/booking">
             {isCancelledOrExpired ? 'Chọn lại khung giờ' : 'Đặt thêm lịch khám'}

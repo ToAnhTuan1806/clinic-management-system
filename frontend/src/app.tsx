@@ -20,6 +20,8 @@ const Login = lazy(() => import('@/pages/login'))
 const Register = lazy(() => import('@/pages/register'))
 const Booking = lazy(() => import('@/pages/booking'))
 const BookingCheckout = lazy(() => import('@/pages/booking-checkout'))
+const Payments = lazy(() => import('@/pages/payments'))
+const PaymentDetail = lazy(() => import('@/pages/payment-detail'))
 const Forbidden = lazy(() => import('@/pages/forbidden'))
 const NotFound = lazy(() => import('@/pages/not-found'))
 const Directory = lazy(() => import('@/pages/directory'))
@@ -49,8 +51,10 @@ function RouteEffects() {
           }[pathname]
         : pathname.startsWith('/booking/checkout/')
           ? 'Giữ chỗ & Thanh toán'
-          : (navigation.find((item) => item.path === pathname)?.label ??
-            'Không tìm thấy')
+          : pathname.startsWith('/payments/')
+            ? 'Chi tiết thanh toán'
+            : (navigation.find((item) => item.path === pathname)?.label ??
+              'Không tìm thấy')
     document.title = `${label} · ClinicOS`
     if (previous.current !== pathname) {
       document.getElementById('main-content')?.focus({ preventScroll: true })
@@ -100,6 +104,8 @@ export default function App() {
                               <Settings />
                             ) : item.path === '/booking' ? (
                               <Booking />
+                            ) : item.path === '/payments' ? (
+                              <Payments />
                             ) : item.path === '/appointments' ? (
                               <Appointments />
                             ) : item.path === '/reception/appointments' ? (
@@ -148,6 +154,7 @@ export default function App() {
                         path="/booking/checkout/:appointmentId"
                         element={<BookingCheckout />}
                       />
+                      <Route path="/payments/:id" element={<PaymentDetail />} />
                     </Route>
                     <Route path="/forbidden" element={<Forbidden />} />
                     <Route path="*" element={<NotFound />} />

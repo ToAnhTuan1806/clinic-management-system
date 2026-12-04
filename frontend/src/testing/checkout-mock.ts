@@ -213,6 +213,12 @@ export function createCheckoutMock({
         version: snap.version + 1,
       }
       bookedSlots.delete(`${snap.scheduleId}:${snap.startAt}`)
+      if (typeof window !== 'undefined') {
+        window.__paymentMockController?.syncAppointmentStatus(
+          snap.appointmentId,
+          'CANCELLED',
+        )
+      }
     }
   }
 
@@ -338,6 +344,16 @@ export function createCheckoutMock({
       byId.set(appointmentId, stored)
       byRequestKey.set(scopedKey, stored)
       bookedSlots.add(slotKey)
+      if (depositBig > 0n && typeof window !== 'undefined') {
+        window.__paymentMockController?.registerFromCheckout({
+          appointmentId,
+          ownerUserId: user.id,
+          amountVnd: snapshot.depositVnd,
+          appointmentStatus: snapshot.status,
+          holdExpiresAt: snapshot.holdExpiresAt,
+          nowMs: currentMs,
+        })
+      }
 
       return { snapshot: { ...snapshot }, replayed: false }
     },
@@ -360,6 +376,22 @@ export function createCheckoutMock({
       }
       const currentMs = getNowMs()
       expireIfNeeded(stored, currentMs)
+      if (typeof window !== 'undefined') {
+        const linked = window.__paymentMockController?.getByAppointmentRaw(
+          stored.snapshot.appointmentId,
+        )
+        if (linked && linked.appointmentStatus !== stored.snapshot.status) {
+          stored.snapshot = {
+            ...stored.snapshot,
+            status: linked.appointmentStatus,
+            holdExpiresAt:
+              linked.appointmentStatus === 'AWAITING_PAYMENT'
+                ? stored.snapshot.holdExpiresAt
+                : null,
+            version: Math.max(stored.snapshot.version, linked.version),
+          }
+        }
+      }
       // Never extend holdExpiresAt on GET refresh!
       return {
         ...stored.snapshot,

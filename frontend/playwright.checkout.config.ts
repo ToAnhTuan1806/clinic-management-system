@@ -18,6 +18,8 @@ export default defineConfig({
       VITE_SERVICE_CATALOG_MOCK: 'true',
       VITE_CHECKOUT_ENABLED: 'true',
       VITE_CHECKOUT_MOCK: 'true',
+      VITE_PAYMENT_ENABLED: 'true',
+      VITE_PAYMENT_MOCK: 'true',
       VITE_D13_API_READY: 'false',
     },
   },
