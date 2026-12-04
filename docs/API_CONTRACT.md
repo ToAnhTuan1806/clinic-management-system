@@ -1868,3 +1868,64 @@ Problem Details hiện có: **503 CHECKOUT_NOT_AVAILABLE**; **409 BOOKING_FLOW_C
 VALIDATION_FAILED, RESOURCE_NOT_FOUND, ACCESS_DENIED, IDEMPOTENCY_CONFLICT, SLOT_ALREADY_BOOKED,
 VERSION_CONFLICT, SPECIALTY_INACTIVE, DOCTOR_INACTIVE, USER_NOT_ACTIVE, PATIENT_INACTIVE,
 SCHEDULE_BLOCKED và APPOINTMENT_CONFLICT; không đưa PII vào response lỗi.
+
+## S4-05-A — Payment engine (Backend development/QA)
+
+This section supersedes the historical S4-04 statement that payment persistence is unavailable.
+Live payOS acceptance and production acceptance remain **PENDING**. Refund/Billing belong to S4-06.
+
+All authenticated responses use existing `ApiResponse` / RFC 9457 conventions. IDs, `orderCode`,
+`amountVnd`, `receivedVnd` are canonical decimal strings; timestamps are UTC ISO 8601.
+Payment has exactly two states: `PENDING`, `PAID`. `PAID` means a verified single exact deposit
+was applied to an active hold; appointment moves to `PENDING`, never automatically `CONFIRMED`.
+Operation states: `NEW`, `IN_FLIGHT`, `READY`, `UNKNOWN`, `FAILED`. Review is separate metadata.
+
+| Method / route (base `/api/v1`) | Authorization / behavior |
+| --- | --- |
+| GET `/appointments/{appointmentId}/payment` | ADMIN, RECEPTIONIST, snapshot financial owner PATIENT; 404 when no order, including zero deposit / historical holds |
+| GET `/payments/{id}` | Same permissions; DOCTOR denied; ownership mismatch returns 404 |
+| GET `/payments` | Same permissions, PATIENT restricted by immutable financial owner; page=0, size=20 (1–100), optional status=PENDING\|PAID and positive appointmentId; createdAt DESC, id DESC; PageResponse |
+| POST `/payments/{id}/reconciliation` | ADMIN only; `{ "expectedVersion": 0 }`; durable request, stale version 409 VERSION_CONFLICT; 202 `{ "data": { "paymentId": "101", "accepted": true } }`; no client settlement |
+| GET `/payment-reconciliation` | ADMIN only; page=0, size=20 (1–100); PageResponse of review orders, webhook events and receipts, including unmatched records |
+| POST `/payment-webhooks/payos` | JWT not required; application/json, maximum 16 KiB; enabled only for PAYOS provider; invalid signed data 400 VALIDATION_FAILED; 200 with empty body only after durable inbox commit, including duplicate ACK |
+
+Payment detail has exactly these **17 fields** inside `data` (same item for lists):
+
+```json
+{"data":{"id":"101","appointmentId":"1001","orderCode":"1001","provider":"MOCK","status":"PENDING","operationStatus":"READY","amountVnd":"50000","receivedVnd":"0","qrCode":"CLINICOS-MOCK-1001","checkoutUrl":null,"appointmentStatus":"AWAITING_PAYMENT","holdExpiresAt":"2026-12-04T11:10:00Z","serverNow":"2026-12-04T11:00:00Z","paidAt":null,"reviewReason":null,"createdAt":"2026-12-04T11:00:00Z","version":0}}
+```
+
+`receivedVnd` sums linked verified receipts with arbitrary precision; it may exceed BIGINT in aggregate.
+Settlement adds notification `eventType=PAYMENT_RECEIVED` (title `Deposit received`) for the active
+financial owner snapshot and doctor, plus audit `PAYMENT_DEPOSIT_APPLIED`. Reference conflicts add
+`PAYMENT_REFERENCE_CONFLICT` audit metadata without transaction/bank payload. The Frontend notification
+decoder in `frontend/src/operations/api.ts` must accept PAYMENT_RECEIVED before payment integration;
+that parallel Frontend change is outside S4-05-A's Backend workspace ownership.
+`qrCode` / `checkoutUrl` are nullable and visible only for AWAITING_PAYMENT, unexpired hold, PENDING,
+READY, and no reviewReason. No provider payload, bank account fields or credentials are returned.
+Payment-read endpoints never call the provider. A recovered link may have null QR/URL when the provider
+lookup does not return those fields; reconciliation still uses its original orderCode/link identity.
+
+Review queue items contain `recordType` (PAYMENT/WEBHOOK/RECEIPT), `recordId`, nullable `paymentId`,
+nullable `reviewReason`, and UTC `createdAt`. Record/payment IDs are decimal strings. Ordering:
+createdAt DESC, recordType, recordId DESC.
+Records can appear in multiple categories for the same incident; these are review records, not financial totals.
+Review reasons include LATE_PAYMENT, AMOUNT_MISMATCH, UNKNOWN_ORDER, REFERENCE_CONFLICT,
+PROVIDER_MISMATCH, VERIFICATION_REQUIRED. Late/partial/extra money is preserved as verified receipts,
+never summed to settle or used to revive an expired/cancelled hold. PAID is never downgraded.
+
+Checkout now atomically inserts one PENDING/NEW order for positive deposit. Unsupported provider amount
+or expiry yields 400 PAYMENT_AMOUNT_UNSUPPORTED before appointment insertion; provider disabled yields
+503 PAYMENT_NOT_AVAILABLE. Zero deposit creates no order. Replays retain original orderCode, amounts,
+owner and ten-minute deadline. Old S4-04 holds without orders remain unavailable, expiring normally.
+
+Webhook verifies HMAC-SHA256 over **all received signed data fields** using the pinned official SDK
+canonicalizer; unsigned outer `success` / `code` are not settlement evidence. Only normalized identity,
+amount/currency/time are retained. Workers independently query the credential-bound merchant channel,
+verify the signed provider response and match link/order/reference/amount/time before receipt creation.
+Confirmation samples or insufficient evidence become durable REVIEW without credit. A failed inbox
+write returns an error, not a successful ACK. No mock settlement HTTP endpoint exists.
+
+Provider transport failures are durable UNKNOWN/FAILED operations, not a synchronous GET failure;
+PAYMENT_PROVIDER_UNAVAILABLE is reserved for synchronous provider unavailability. Other errors reuse
+VALIDATION_FAILED, ACCESS_DENIED, RESOURCE_NOT_FOUND, VERSION_CONFLICT and existing conventions.

@@ -262,3 +262,19 @@ ownership trước cleanup. Không trỏ vào dev/production, không thay shared
 và deterministic MySQL races nằm trong suites tự discovery; không cần bật creation gate cho
 mọi context. Gate mặc định false, expiry độc lập; opt-in configuration xem [Backend README](../backend/README.md#s4-04-a--checkout-foundation--v16).
 Production migration/payment readiness và full financial acceptance vẫn PENDING.
+
+## S4-05-A / V17 verification
+
+V17 adds three payment tables and extends the notification event constraint without financial backfill.
+Existing V16 appointment rows and all historical migration bytes must be preserved. Old QA holds without
+an order expire normally; no artificial receipt/order or PAID state is seeded. Refund/Billing are S4-06.
+See [V17 design](../docs/database/DATABASE_DESIGN.md#s4-05-a--v17-payment-infrastructure).
+
+Run `python database/qa/validate_s4_01b.py --task-id S4-05-A --cleanup` from the repository root.
+The existing runner supplies isolated MySQL 8.4 schemas on a random loopback port, strips live payment
+environment overrides, runs full Unit/H2, full mysqlTest and build, compares migration hashes, and removes
+only resources with its ownership label. Historical checkpoints remain V9→V10→V12, V13→V14→V15→V16;
+the upgrade suite adds V16→V17 row preservation, empty financial tables, fresh V1–V17 and Hibernate validate.
+JDBC financial tables are checked through Flyway/schema/HTTP tests, not mapped JPA entities.
+MySQL payment races use latches and explicit parent-lock gates, never random sleeps.
+Live payOS and production acceptance remain **PENDING**; automated fixtures never contact live payOS.

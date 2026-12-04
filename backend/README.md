@@ -173,3 +173,54 @@ python database/qa/validate_s4_01b.py --cleanup
 ```
 
 Runner label FIX-01 được giữ nguyên; không thay shared runner chỉ để đổi tên task.
+
+## S4-05-A — Payment engine / V17
+
+See the current [payment contract](../docs/API_CONTRACT.md#s4-05-a--payment-engine-backend-developmentqa)
+and [database design](../docs/database/DATABASE_DESIGN.md#s4-05-a--v17-payment-infrastructure).
+The historical S4-04 section above describes the foundation checkpoint before payment persistence.
+
+| Environment variable | Default / behavior |
+| --- | --- |
+| CLINICOS_PAYMENT_PROVIDER | DISABLED; explicit MOCK or PAYOS required for positive-deposit checkout |
+| CLINICOS_PAYMENT_LIVE_ENABLED | false; PAYOS fails startup unless explicitly enabled |
+| PAYOS_CLIENT_ID / PAYOS_API_KEY / PAYOS_CHECKSUM_KEY | Required only for PAYOS; environment only, never expose to FE or logs |
+| CLINICOS_PAYMENT_RETURN_URL / CLINICOS_PAYMENT_CANCEL_URL | Backend-controlled HTTPS URLs for PAYOS; redirect is not payment proof |
+| CLINICOS_PAYMENT_WORKER_ENABLED | true; durable DB polling, not an in-memory queue |
+| CLINICOS_PAYMENT_WORKER_DELAY_MS | 5000 |
+
+For synthetic QA: explicit `qa` profile, `CLINICOS_CHECKOUT_ENABLED=true`,
+`CLINICOS_PAYMENT_PROVIDER=MOCK`. Mock startup rejects production, mixed or unknown profiles.
+Existing checkout creation profile restriction remains intact; production rollout is not enabled here.
+Use a dedicated stable payOS merchant channel; changing channel credentials does not transfer ownership
+of existing orders. Live payOS Acceptance **PENDING**; Production Acceptance **PENDING**.
+
+Pinned `vn.payos:payos-java:2.0.1` targets Java 8+, compatible with this Java 21 build. Official sources:
+[SDK guide](https://payos.vn/docs/sdks/back-end/java/), [SDK repository](https://github.com/payOSHQ/payos-lib-java),
+[API](https://payos.vn/docs/api/), [signature algorithm](https://payos.vn/docs/tich-hop-webhook/kiem-tra-du-lieu-voi-signature/).
+The guide contains differing Maven/Gradle versions; the pinned published 2.0.1 source was inspected and
+tested against a local HTTP stub. No sandbox or live test capability is assumed.
+
+Create/get/cancel use signed SDK operations. SDK automatic retries are disabled (default upstream is 2);
+transport reconnect retries are also disabled, timeout/call deadline is 10 seconds, logs NONE.
+HTTP 429 carries Retry-After (seconds or HTTP date) into the durable next-attempt deadline; absent or
+malformed hints use a conservative 300-second delay. Provider orderCode is capped at 2^53−1, positive amount at Int32 as a
+conservative adapter limit, description is `ClinicOS` (8 ASCII characters; API documents a 9-character
+limit for certain bank channels), expiredAt is positive Unix seconds Int32. No rounding/truncation occurs.
+Merchant-specific higher limits and production timestamp interpretation require live acceptance.
+SDK transaction local timestamps are interpreted in Asia/Ho_Chi_Minh and stored UTC.
+
+Short claim transaction → SDK outside transaction → fenced result/settlement transaction. Timeout is
+UNKNOWN, recovery queries original orderCode before any create retry; bounded exponential backoff
+5–300 seconds and eight automatic attempts, then review. A confirmed missing lookup may retry the same
+code only when the adapter can prove absence (MOCK). Unsigned payOS 404/error bodies never authorize a
+second create; ambiguous absent results remain UNKNOWN and eventually review. Expired/cancelled holds
+hide QR immediately; best-effort cancellation never discards later receipts.
+Signed webhook ACK is after inbox commit; receipt evidence also requires signed channel lookup and exact
+reference matching. Notification/audit is atomic with settlement. Refund/Billing remain S4-06.
+
+Verification from repository root:
+
+```powershell
+python database/qa/validate_s4_01b.py --task-id S4-05-A --cleanup
+```

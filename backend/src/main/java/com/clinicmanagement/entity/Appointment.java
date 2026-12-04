@@ -136,6 +136,11 @@ public class Appointment {
         createdAt=now;updatedAt=now;
     }
     public boolean isServiceBooking() { return "SERVICE".equals(bookingMode); }
+    public void settleDeposit(Instant now) {
+        if(status!=AppointmentStatus.AWAITING_PAYMENT || holdExpiresAt==null || !now.isBefore(holdExpiresAt))
+            throw new IllegalStateException("Payment hold is not active.");
+        status=AppointmentStatus.PENDING;checkoutMutationTime=now;
+    }
     public MedicalService getMedicalService() { return medicalService; }
     public String getServiceCodeSnapshot() { return serviceCodeSnapshot; }
     public String getServiceNameSnapshot() { return serviceNameSnapshot; }

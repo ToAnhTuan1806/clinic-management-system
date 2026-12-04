@@ -37,11 +37,13 @@ public class AppointmentCheckoutService {
     private final NotificationService notifications;
     private final AuditLogService audit;
     private final TransactionTemplate transaction;
+    private final PaymentService payments;
     public AppointmentCheckoutService(AppointmentRepository a,MedicalServiceRepository m,SpecialtyRepository sp,
             PatientRepository p,UserRepository u,DoctorRepository d,DoctorScheduleRepository s,EntityManager em,
-            Clock clock,CheckoutConfiguration gate,HoldExpirationService expiration,NotificationService n,AuditLogService audit,PlatformTransactionManager tm) {
+            Clock clock,CheckoutConfiguration gate,HoldExpirationService expiration,NotificationService n,AuditLogService audit,PlatformTransactionManager tm,PaymentService payments) {
         appointments=a;services=m;specialties=sp;patients=p;users=u;doctors=d;schedules=s;this.em=em;this.clock=clock;
         this.gate=gate;this.expiration=expiration;notifications=n;this.audit=audit;
+        this.payments=payments;
         transaction=new TransactionTemplate(tm);transaction.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
     }
     @PreAuthorize("hasAnyRole('PATIENT','RECEPTIONIST')")
@@ -94,6 +96,7 @@ public class AppointmentCheckoutService {
         if(schedule.getStatus()!=ScheduleStatus.ACTIVE) throw ManagementException.conflict("SCHEDULE_BLOCKED","Schedule is blocked.");
         if(schedule.getSlotMinutes()!=service.getSlotMinutes()) throw ManagementException.conflict("SERVICE_DURATION_MISMATCH","Service and schedule duration do not match.");
         Instant now=clock.instant().truncatedTo(ChronoUnit.MICROS), start=r.startAt();
+        payments.validateDeposit(service.getDepositVnd(),now.plusSeconds(600));
         Instant end=start.plusSeconds(service.getSlotMinutes()*60L);
         Duration offset=Duration.between(schedule.getStartAt(),start);
         if(!start.isAfter(now) || start.isBefore(schedule.getStartAt()) || end.isAfter(schedule.getEndAt()) ||
@@ -110,6 +113,7 @@ public class AppointmentCheckoutService {
         catch(DataIntegrityViolationException e) {
             throw ManagementException.conflict("APPOINTMENT_CONFLICT","Appointment conflicts with existing data; retry with the same request key.");
         }
+        payments.create(appointment,now);
         notifications.appointmentChanged(appointment,NotificationType.APPOINTMENT_CREATED,null);
         audit.recordSuccess(actor.id(),actor.role(),"APPOINTMENT_CHECKOUT_CREATED","APPOINTMENT",appointment.getId(),
                 "appointment:"+appointment.getId()+":v0:CHECKOUT",null);

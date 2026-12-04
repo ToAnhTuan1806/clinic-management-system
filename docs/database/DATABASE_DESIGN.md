@@ -683,3 +683,35 @@ cho checkout/expiry và appointment writers cần recheck; refresh state sau loc
 expired slot thuộc patient khác, rollback checkout trước khi expire riêng rồi retry để không
 lấy ngược patient lock. Legacy reclaim cũng hoàn tất trước booking transaction. Không network I/O.
 Không tuyên bố deadlock-free tuyệt đối; FK/flush và transaction khác vẫn cần regression khi mở S4-05.
+
+## S4-05-A — V17 payment infrastructure
+
+V17 adds `payment_orders`, `cash_receipts`, `payment_webhook_events`; it does not rewrite V1–V16,
+backfill legacy/foundation appointments, alter old snapshots, or seed financial data. It extends the
+notification event CHECK with PAYMENT_RECEIVED. Refunds, bills and receipt_allocations are deferred to V18/S4-06.
+
+| Table | Identity / constraints / durable metadata |
+| --- | --- |
+| payment_orders | One UNIQUE appointment FK (RESTRICT); globally unique positive safe-integer order_code (appointment ID); provider+channel+payment_link_id UNIQUE; positive BIGINT amount; PENDING/PAID; NEW/IN_FLIGHT/READY/UNKNOWN/FAILED; original hold deadline; paid_at iff PAID; review_reason; attempts, next_attempt_at, lease_token/lease_until, reconciliation_requested, cancel_completed; optimistic version; UTC DATETIME(6) created/updated |
+| cash_receipts | Append-only positive BIGINT VND; UNIQUE(provider,channel,transaction_reference); original order_code/link identity/time; nullable RESTRICT payment_order FK for unmatched money; APPLIED/REVIEW and review_reason; UTC DATETIME(6) created_at |
+| payment_webhook_events | UNIQUE SHA-256 normalized deduplication key; provider/channel/order/link/reference/amount/currency/time only; RECEIVED/PROCESSED/REVIEW; retry schedule and processing metadata; no raw payload/PII |
+
+ASCII binary collation protects provider/channel/reference identities. Work, payment-history and review
+indexes are defined in the migration. No financial FK cascades delete/update. Receipt amount is immutable;
+conflicting references produce review without overwriting history. Aggregate totals use BigInteger, not SQL
+signed BIGINT SUM or floating point. Tables use explicit JDBC repository SQL in the same datasource and
+transaction manager as appointment JPA; Flyway/schema integration tests validate these tables directly.
+Hibernate validate continues to validate all mapped appointment/domain entities.
+
+Checkout flushes appointment before inserting its order, within the same transaction. Workers claim only
+payment-row leases in short transactions, release all locks before SDK calls, and fence persistence with
+the lease token and expiry. Settlement locks Patient → ordered Users (including financial owner snapshot)
+→ Doctor → Schedule → Appointment → PaymentOrder → receipts → notification/audit. It skips catalog locks
+because it does not mutate catalog. Recheck uses refreshed appointment state after locking. Expiration
+and patient cancellation keep the existing parent order and never acquire payment first.
+
+Verified receipts, payment PAID, appointment PENDING, version increments, owner notification and audit
+commit atomically. At or after hold deadline, even an earlier received webhook cannot revive the hold.
+Provider create/get/cancel and webhook proof lookup are outside DB transactions. Recovery looks up the
+same orderCode; no additional order is created. Cancellation is best effort and does not prove no future
+transfer can arrive. Reconciliation requests invalidate any prior lease so a stale worker cannot clear them.

@@ -60,6 +60,10 @@ public class SecurityConfig {
                 .authorizeHttpRequests(authorize -> authorize
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/health").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/v1/payment-webhooks/payos").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/v1/payments", "/api/v1/payments/{id:[0-9]+}", "/api/v1/appointments/{id:[0-9]+}/payment").hasAnyRole("ADMIN", "RECEPTIONIST", "PATIENT")
+                        .requestMatchers(HttpMethod.POST, "/api/v1/payments/*/reconciliation").hasRole("ADMIN")
+                        .requestMatchers(HttpMethod.GET, "/api/v1/payment-reconciliation").hasRole("ADMIN")
                         .requestMatchers(HttpMethod.POST, "/api/v1/auth/register", "/api/v1/auth/login",
                                 "/api/v1/auth/google").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/auth/me")

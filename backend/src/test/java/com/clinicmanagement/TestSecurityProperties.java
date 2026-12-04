@@ -11,6 +11,9 @@ abstract class TestSecurityProperties {
 
     @DynamicPropertySource
     static void securityProperties(DynamicPropertyRegistry registry) {
+        registry.add("clinic.payment.provider", () -> "MOCK");
+        registry.add("clinic.payment.worker.enabled", () -> "false");
+        registry.add("spring.datasource.hikari.minimum-idle", () -> "0");
         registry.add("clinic.security.jwt.secret-base64", () -> KEY);
         registry.add("clinic.security.cors.allowed-origins", () -> TEST_ORIGIN);
     }

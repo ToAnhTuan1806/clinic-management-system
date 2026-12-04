@@ -50,7 +50,9 @@ public class NotificationService {
     public void appointmentChanged(Appointment appointment, NotificationType type, User previousDoctor) {
         Set<Long> patientIds = new LinkedHashSet<>();
         Set<Long> doctorIds = new LinkedHashSet<>();
-        if (appointment.getPatient().getUser() != null) patientIds.add(appointment.getPatient().getUser().getId());
+        if (type == NotificationType.PAYMENT_RECEIVED) {
+            if (appointment.getFinancialOwnerUserId() != null) patientIds.add(appointment.getFinancialOwnerUserId());
+        } else if (appointment.getPatient().getUser() != null) patientIds.add(appointment.getPatient().getUser().getId());
         doctorIds.add(appointment.getDoctor().getUser().getId());
         if (previousDoctor != null) doctorIds.add(previousDoctor.getId());
         Set<Long> recipients = new LinkedHashSet<>(patientIds);
