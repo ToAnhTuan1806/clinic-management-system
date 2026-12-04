@@ -64,7 +64,7 @@ abstract class CheckoutHttpFixture extends TestSecurityProperties {
         for(String t:List.of("receipt_allocations","refunds","cash_receipts","bills","payment_webhook_events","payment_orders","audit_logs","notifications","prescription_items","prescriptions","medical_records","appointments","medical_services")) jdbc.update("DELETE FROM "+t);
     }
     protected static long uid(Role role){return 9101+role.ordinal();}
-    protected Map<String,Object> request(String key){return new LinkedHashMap<>(Map.of("medicalServiceId","9101","scheduleId","9101","startAt",start.toString(),"requestKey",key,"reason","Synthetic request"));}
+    protected Map<String,Object> request(String key){return new LinkedHashMap<>(Map.of("medicalServiceId","9101","scheduleId","9101","startAt",start.toString(),"requestKey",key,"reason","Synthetic request","expectedPriceVnd","300000","expectedDepositVnd","50000"));}
     protected HttpResponse<String> send(String method,String path,Object body,Role role) throws Exception {return sendAs(method,path,body,role==null?null:uid(role));}
     protected HttpResponse<String> sendAs(String method,String path,Object body,Long userId) throws Exception {
         var b=HttpRequest.newBuilder(URI.create("http://127.0.0.1:"+port+path)).header("Content-Type","application/json");

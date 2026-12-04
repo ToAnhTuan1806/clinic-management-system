@@ -375,18 +375,24 @@ public class Appointment {
         this.updatedAt = Instant.now();
     }
 
-    public void confirm(User actor) {
+    public void confirm(User actor) { confirm(actor,Instant.now()); }
+
+    public void confirm(User actor,Instant now) {
         this.status = AppointmentStatus.CONFIRMED;
-        this.confirmedAt = Instant.now();
+        this.confirmedAt = now;
         this.confirmedBy = actor;
-        this.updatedAt = Instant.now();
+        this.updatedAt = now;
+        this.checkoutMutationTime = now;
     }
 
-    public void checkIn(User actor) {
+    public void checkIn(User actor) { checkIn(actor,Instant.now()); }
+
+    public void checkIn(User actor,Instant now) {
         this.status = AppointmentStatus.CHECKED_IN;
-        this.checkedInAt = Instant.now();
+        this.checkedInAt = now;
         this.checkedInBy = actor;
-        this.updatedAt = Instant.now();
+        this.updatedAt = now;
+        this.checkoutMutationTime = now;
     }
 
     public void markNoShow(User actor) { markNoShow(actor,Instant.now()); }

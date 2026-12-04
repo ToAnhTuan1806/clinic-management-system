@@ -232,6 +232,14 @@ abstract class FinancialHttpTestSupport extends CheckoutHttpFixture {
         for(Role role:List.of(Role.PATIENT,Role.RECEPTIONIST,Role.DOCTOR)) error(send("GET",path,null,role),403,"ACCESS_DENIED");
         error(send("GET",path,null,null),401,null);error(send("GET","/api/v1/receipts/9223372036854775807/refund-eligibility",null,Role.ADMIN),404,"RESOURCE_NOT_FOUND");
     }
+    @Test void creationGateOffDoesNotBypassServiceRefundPolicyOrOwnership() throws Exception {
+        String id=paid("gate-finance");org.springframework.test.util.ReflectionTestUtils.setField(gate,"enabled",false);
+        error(send("POST","/api/v1/appointments/"+id+"/cancellation",Map.of("reason","Synthetic","expectedVersion",version("appointments",id)),Role.PATIENT),400,"VALIDATION_FAILED");
+        error(sendAs("GET","/api/v1/appointments/"+id+"/cancellation-preview",null,9200L),404,"RESOURCE_NOT_FOUND");
+        cancel(id);assertThat(count("refunds")).isOne();String b=bill(id);issue(id);
+        data(send("GET","/api/v1/bills/"+b,null,Role.PATIENT),200);data(send("GET","/api/v1/appointments/"+id+"/payment",null,Role.PATIENT),200);
+        assertThat(eligibility(receipt()).path("refundableVnd").asText()).isEqualTo("0");
+    }
     @Test void legacyCancellationRetainsOriginalBodyAndCannotFabricateBill() throws Exception {
         org.springframework.test.util.ReflectionTestUtils.setField(gate,"enabled",false);
         String id=data(send("POST","/api/v1/appointments",Map.of("scheduleId","9101","startAt",start.toString(),"requestKey","legacy-finance","reason","Synthetic"),Role.PATIENT),201).path("id").asText();

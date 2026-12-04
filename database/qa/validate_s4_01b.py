@@ -16,9 +16,20 @@ import uuid
 from validate_d12 import BACKEND, ROOT, junit, migration_hashes
 
 
-def main(task_id='S4-01B-FIX-01', concurrency_only=False, mysql_only=False, cleanup=False, test_classes=()):
+def browser_argv(value):
+    if not isinstance(value, (list, tuple)) or not value or not all(isinstance(arg, str) and arg.strip() for arg in value):
+        raise ValueError('Browser command must be a nonempty JSON argv array')
+    return value
+
+
+def main(task_id='S4-01B-FIX-01', concurrency_only=False, mysql_only=False, cleanup=False, test_classes=(), browser_command=None):
     if test_classes and not mysql_only:
         raise ValueError('Targeted MySQL classes require --mysql-only')
+    if browser_command is not None:
+        browser_command = browser_argv(browser_command)
+        if not mysql_only or test_classes and tuple(test_classes) != ('com.clinicmanagement.MySqlBrowserAcceptanceHarnessTest',):
+            raise ValueError('Browser driver requires --mysql-only and only the harness class')
+        test_classes = ('com.clinicmanagement.MySqlBrowserAcceptanceHarnessTest',)
     suffix = uuid.uuid4().hex[:12]
     name = 'clinic-s4-01b-' + suffix
     volume = name + '-data'
@@ -36,10 +47,12 @@ def main(task_id='S4-01B-FIX-01', concurrency_only=False, mysql_only=False, clea
 
     env = {key: value for key, value in os.environ.items()
            if not key.startswith(('DB_', 'D10_', 'D11_', 'D12_', 'D13_', 'D14_', 'S4_',
-                                  'SPRING_', 'JWT_', 'MYSQL_', 'COMPOSE_', 'CLINIC_', 'CLINICOS_', 'PAYOS_', 'CORS_'))}
+                                  'S407_', 'SPRING_', 'JWT_', 'MYSQL_', 'COMPOSE_', 'CLINIC_', 'CLINICOS_', 'PAYOS_', 'CORS_'))}
     env.update(MYSQL_ROOT_PASSWORD=secrets.token_urlsafe(32), MYSQL_PASSWORD=secrets.token_urlsafe(32),
                MYSQL_USER='clinic_app', MYSQL_TEST_MIGRATIONS_LOCATION='classpath:db/migration')
-    env.update(DB_USERNAME=env['MYSQL_USER'], DB_PASSWORD=env['MYSQL_PASSWORD'])
+    env.update(DB_USERNAME=env['MYSQL_USER'], DB_PASSWORD=env['MYSQL_PASSWORD'], S407_PYTHON=sys.executable)
+    if browser_command:
+        env['S407_BROWSER_COMMAND_JSON'] = json.dumps(browser_command)
     env.update({key: f'jdbc:mysql://127.0.0.1:{port}/{schema}?connectionTimeZone=UTC'
                 for key, schema in schemas.items()})
     output = BACKEND / 'build' / ('s4-01b-' + suffix)
@@ -182,11 +195,12 @@ def main(task_id='S4-01B-FIX-01', concurrency_only=False, mysql_only=False, clea
 if __name__ == '__main__':
     import argparse
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--task-id', default='S4-01B-FIX-01', choices=['S4-06-A', 'S4-05-A', 'S4-01B-FIX-01', 'S4-01B-FIX-03', 'S4-01B-FIX-03-INTEGRATION', 'S4-01B-FIX-06', 'S4-01B-FIX-06-CI'])
+    parser.add_argument('--task-id', default='S4-01B-FIX-01', choices=['S4-07-A', 'S4-06-A', 'S4-05-A', 'S4-01B-FIX-01', 'S4-01B-FIX-03', 'S4-01B-FIX-03-INTEGRATION', 'S4-01B-FIX-06', 'S4-01B-FIX-06-CI'])
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument('--concurrency-only', action='store_true', help='Run the MySQL concurrency suite three times')
     modes.add_argument('--mysql-only', action='store_true', help='Run all MySQL tests without repeating Unit/H2 or build')
     parser.add_argument('--test-class', action='append', default=[], help='Target a MySQL JUnit class (requires --mysql-only)')
     parser.add_argument('--cleanup', action='store_true', help='Remove only this run\'s container and volume after testing')
+    parser.add_argument('--browser-command-json', type=lambda raw: browser_argv(json.loads(raw)), default=None, help='Private child argv JSON array; requires --mysql-only and selects the browser harness')
     args = parser.parse_args()
-    main(args.task_id, args.concurrency_only, args.mysql_only, args.cleanup, args.test_class)
+    main(args.task_id, args.concurrency_only, args.mysql_only, args.cleanup, args.test_class, args.browser_command_json)

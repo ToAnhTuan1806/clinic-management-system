@@ -2074,3 +2074,46 @@ the current eligibility inside its transaction. An amount exceeding current elig
 REFUND_AMOUNT_EXCEEDED; policy/provenance and conservation conflicts use the corresponding codes above.
 POST never silently reduces the requested amount. Identical valid requestKey replay retains its existing
 behavior even after the original request has consumed availability.
+
+## S4-07-A — Durable checkout price confirmation
+
+This supersedes earlier checkout request examples for **new** POST `/api/v1/appointment-checkouts`.
+Add `expectedPriceVnd` and `expectedDepositVnd`: canonical nonnegative decimal **strings**, signed BIGINT
+range, deposit ≤ price. Both are required for new positive- and zero-deposit checkouts; sending only one
+is invalid even for replay. JSON numeric/float tokens, noncanonical strings and overflow are rejected (400).
+Missing quote fields for new creation return 400 VALIDATION_FAILED. RECEPTIONIST still supplies patientId;
+PATIENT cannot supply it. All other request fields, ownership rules and RBAC remain unchanged.
+
+```json
+{"medicalServiceId":"1","scheduleId":"100","startAt":"2026-12-08T02:00:00Z","requestKey":"client-generated-intent","reason":"Synthetic example","expectedPriceVnd":"300000","expectedDepositVnd":"50000"}
+```
+
+Expected amounts confirm the user's quote; they do not set server prices. Backend locks Specialty/Service
+and booking parents in the established order, refreshes authoritative catalog state, then compares both
+amounts before inserting any appointment/order. A mismatch returns **409 CHECKOUT_PRICE_CHANGED** without
+appointment, order, receipt, slot reservation, audit/notification or provider transport calls. Zero→positive
+deposit changes cannot bypass payment prerequisites. Price confirmation and snapshot insertion commit in
+the same transaction. No migration, historical fingerprint rewrite or fabricated confirmation backfill.
+
+The original request fingerprint algorithm remains unchanged. Valid replay returns the existing immutable
+financial snapshot, owner, deadline and order despite later catalog changes. When replay includes quote
+fields, both must match that snapshot; otherwise 409 IDEMPOTENCY_CONFLICT. Omission of both quote fields
+is allowed only for an existing valid historical replay. Cancelled appointments are never resurrected and
+holds are never extended. Pre-S4-07 checkouts are not retroactively claimed to have durable confirmation.
+
+After a timeout/lost response, the client keeps the original requestKey and exact payload to resolve that
+intent. After a definitive CHECKOUT_PRICE_CHANGED, reload catalog, show the changed price/deposit, require
+confirmation and create a new intent. Never silently accept a new quote or change keys for an unknown outcome.
+
+Creation gate OFF rejects new checkouts but preserves authorized existing replay/read access. SERVICE
+cancellation still requires confirmed refund quote/version and uses S4-V1; ownership, refund/bill/receipt
+reads, hold expiration and settlement remain enforced independently of the creation gate. Defaults stay
+checkout OFF, payment provider DISABLED, live payOS OFF; maintenance workers are separate lifecycle controls.
+Frontend creation/payment/finance gates must be enabled together for real development acceptance, all FE
+mock modes OFF. Mismatched configuration must fail closed; production enablement is not part of S4-07-A.
+
+Response shapes remain Checkout **16**, Payment **17**, Receipt **10**, RefundEligibility **8** fields.
+Refund eligibility semantics remain unchanged: canRefund=true requires positive refundableVnd, null
+blockedReason and allocated + reserved + completed + refundable ≤ amount (not necessarily equality).
+The in-process test harness is not a new HTTP API and provides no production mark-paid/settlement endpoint.
+Real browser full-stack acceptance waits for the FE driver. Live payOS / Production Acceptance remain PENDING.

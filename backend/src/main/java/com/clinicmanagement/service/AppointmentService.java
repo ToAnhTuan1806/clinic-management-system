@@ -552,7 +552,7 @@ public class AppointmentService {
                     "Only PENDING appointments can be confirmed. Current status: " + fresh.getStatus());
         }
 
-        if (!fresh.getStartAt().isAfter(Instant.now())) {
+        if (!fresh.getStartAt().isAfter(clock.instant())) {
             throw new ManagementException(HttpStatus.CONFLICT, "INVALID_STATE_TRANSITION",
                     "Cannot confirm an appointment that has already started or passed.");
         }
@@ -560,7 +560,7 @@ public class AppointmentService {
         User actorUser = userRepository.findById(actor.id())
                 .orElseThrow(() -> new ManagementException(HttpStatus.NOT_FOUND, "RESOURCE_NOT_FOUND", "User not found."));
 
-        fresh.confirm(actorUser);
+        fresh.confirm(actorUser,clock.instant());
 
         try {
             Appointment saved = appointmentRepository.saveAndFlush(fresh);
@@ -617,7 +617,7 @@ public class AppointmentService {
                     "Only CONFIRMED appointments can be checked in. Current status: " + fresh.getStatus());
         }
 
-        Instant freshNow = Instant.now();
+        Instant freshNow = clock.instant();
         LocalDate freshTodayVn = freshNow.atZone(ZONE_VN).toLocalDate();
         LocalDate freshAppointmentDateVn = fresh.getStartAt().atZone(ZONE_VN).toLocalDate();
 
@@ -634,7 +634,7 @@ public class AppointmentService {
         User actorUser = userRepository.findById(actor.id())
                 .orElseThrow(() -> new ManagementException(HttpStatus.NOT_FOUND, "RESOURCE_NOT_FOUND", "User not found."));
 
-        fresh.checkIn(actorUser);
+        fresh.checkIn(actorUser,clock.instant());
 
         try {
             Appointment saved = appointmentRepository.saveAndFlush(fresh);

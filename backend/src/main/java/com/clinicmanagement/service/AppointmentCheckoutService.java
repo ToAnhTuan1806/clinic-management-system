@@ -48,7 +48,7 @@ public class AppointmentCheckoutService {
     }
     @PreAuthorize("hasAnyRole('PATIENT','RECEPTIONIST')")
     public Result checkout(AuthenticatedUser actor,AppointmentCheckoutRequest r) {
-        if(!gate.enabled()) throw new ManagementException(HttpStatus.SERVICE_UNAVAILABLE,"CHECKOUT_NOT_AVAILABLE","Checkout foundation is not available.");
+        validateQuote(r);
         if(actor.role()==Role.PATIENT && r.patientId()!=null) throw new ManagementException(HttpStatus.FORBIDDEN,"ACCESS_DENIED","Patients cannot specify patientId.");
         if(actor.role()==Role.RECEPTIONIST && r.patientId()==null) throw invalid();
         Long serviceId=id(r.medicalServiceId()),scheduleId=id(r.scheduleId());
@@ -71,7 +71,8 @@ public class AppointmentCheckoutService {
     }
     private Result create(AuthenticatedUser actor,AppointmentCheckoutRequest r,Long serviceId,Long scheduleId,String fingerprint) {
         var existing=appointments.findByCreatedByIdAndRequestKey(actor.id(),r.requestKey());
-        if(existing.isPresent()) return replay(actor,existing.get(),fingerprint);
+        if(existing.isPresent()) return replay(actor,existing.get(),fingerprint,r);
+        if(!gate.enabled()) throw new ManagementException(HttpStatus.SERVICE_UNAVAILABLE,"CHECKOUT_NOT_AVAILABLE","Checkout foundation is not available.");
         Long specialtyId=services.findSpecialtyId(serviceId).orElseThrow(ManagementException::missing);
         Specialty specialty=specialties.findLocked(specialtyId).orElseThrow(ManagementException::missing);
         var service=services.findLocked(serviceId).orElseThrow(ManagementException::missing);em.refresh(service);
@@ -83,10 +84,13 @@ public class AppointmentCheckoutService {
         var patient=patients.findById(patientId).orElseThrow(ManagementException::missing);
         var doctor=doctors.findById(doctorId).orElseThrow(ManagementException::missing);
         existing=appointments.findByCreatedByIdAndRequestKey(actor.id(),r.requestKey());
-        if(existing.isPresent()) return replay(actor,existing.get(),fingerprint);
+        if(existing.isPresent()) return replay(actor,existing.get(),fingerprint,r);
         User creator=users.findById(actor.id()).orElseThrow(ManagementException::missing);
         if(creator.getStatus()!=UserStatus.ACTIVE || creator.getRole()!=actor.role()) throw new ManagementException(HttpStatus.FORBIDDEN,"ACCESS_DENIED","Access is denied.");
         if(actor.role()==Role.PATIENT && (patient.getUser()==null || !actor.id().equals(patient.getUser().getId()))) throw ManagementException.missing();
+        if(r.expectedPriceVnd()==null) throw invalid();
+        if(!r.expectedPriceVnd().equals(service.getPriceVnd().toString()) || !r.expectedDepositVnd().equals(service.getDepositVnd().toString()))
+            throw ManagementException.conflict("CHECKOUT_PRICE_CHANGED","Service price or deposit changed; reload catalog and confirm a new checkout intent.");
         if(!patient.isActive()) throw ManagementException.conflict("PATIENT_INACTIVE","Patient is inactive.");
         if(!service.isActive()) throw ManagementException.conflict("MEDICAL_SERVICE_INACTIVE","Medical service is inactive.");
         if(!specialty.isActive()) throw ManagementException.conflict("SPECIALTY_INACTIVE","Specialty is inactive.");
@@ -119,10 +123,21 @@ public class AppointmentCheckoutService {
                 "appointment:"+appointment.getId()+":v0:CHECKOUT",null);
         return new Result(AppointmentCheckoutResponse.from(appointment,clock.instant()),false);
     }
-    private Result replay(AuthenticatedUser actor,Appointment a,String fingerprint) {
+    private Result replay(AuthenticatedUser actor,Appointment a,String fingerprint,AppointmentCheckoutRequest r) {
         authorize(actor,a);
         if(!a.getRequestFingerprint().equals(fingerprint)) throw ManagementException.conflict("IDEMPOTENCY_CONFLICT","Request key was used with different booking data.");
+        if(r.expectedPriceVnd()!=null && (!r.expectedPriceVnd().equals(a.getPriceSnapshotVnd().toString()) || !r.expectedDepositVnd().equals(a.getDepositSnapshotVnd().toString())))
+            throw ManagementException.conflict("IDEMPOTENCY_CONFLICT","Confirmed quote differs from the existing checkout snapshot.");
         return new Result(AppointmentCheckoutResponse.from(a,clock.instant()),true);
+    }
+    private static void validateQuote(AppointmentCheckoutRequest r) {
+        if((r.expectedPriceVnd()==null)!=(r.expectedDepositVnd()==null)) throw invalid();
+        if(r.expectedPriceVnd()!=null) {
+            try {
+                if(!r.expectedPriceVnd().matches("0|[1-9][0-9]{0,18}") || !r.expectedDepositVnd().matches("0|[1-9][0-9]{0,18}")
+                        || Long.parseLong(r.expectedDepositVnd())>Long.parseLong(r.expectedPriceVnd())) throw invalid();
+            } catch(NumberFormatException e) {throw invalid();}
+        }
     }
     @PreAuthorize("hasAnyRole('PATIENT','RECEPTIONIST','ADMIN')")
     public AppointmentCheckoutResponse get(AuthenticatedUser actor,Long id) {
