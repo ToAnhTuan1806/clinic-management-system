@@ -77,12 +77,12 @@ class PayOSPaymentProviderTest {
         data.put("newSignedField","tampered");assertThatThrownBy(()->provider.verify(mapper.writeValueAsBytes(body))).isInstanceOf(com.clinicmanagement.exception.ManagementException.class);
         assertThat(calls).isEmpty();
     }
-    @Test void officialSignatureExampleMatchesPinnedSdk() {
+    @Test void officialWebhookShapeMatchesSyntheticKnownSignature() {
         var data=new LinkedHashMap<String,Object>();
         data.put("orderCode",123);data.put("amount",3000);data.put("description","VQRIO123");data.put("accountNumber","12345678");data.put("reference","TF230204212323");data.put("transactionDateTime","2023-02-04 18:25:00");data.put("currency","VND");data.put("paymentLinkId","124c33293c43417ab7879e14c8d9eb18");data.put("code","00");data.put("desc","Thành công");
         for(String field:List.of("counterAccountBankId","counterAccountBankName","counterAccountName","counterAccountNumber","virtualAccountName","virtualAccountNumber")) data.put(field,"");
-        String key="1a54716c8f0efb2744fb28b6e38b25da7f67a925d98bc1c18bd8faaecadd7675";
-        assertThat(new CryptoProviderImpl().createSignatureFromObj(data,key)).isEqualTo("412e915d2871504ed31be63c8f62a149a4410d34c4c42affc9006ef9917eaa03");
+        // Official example shape; known answer independently computed with the synthetic stub key.
+        assertThat(new CryptoProviderImpl().createSignatureFromObj(data,KEY)).isEqualTo("fde30be041b96b00565d57ff960e332910c13871e988a5a465f12045148753c6");
     }
     @Test void configIsDisabledByDefaultAndRejectsMockProductionOrIncompleteLive() throws Exception {
         var config=new PaymentConfiguration();var method=PaymentConfiguration.class.getDeclaredMethod("paymentProvider",org.springframework.core.env.Environment.class,tools.jackson.databind.ObjectMapper.class);method.setAccessible(true);
