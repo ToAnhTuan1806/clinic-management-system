@@ -22,7 +22,12 @@ import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { checkoutGateway } from '@/checkout/gateway'
+import { checkoutGateway, isCheckoutEnabled } from '@/checkout/gateway'
+import { isPaymentEnabled } from '@/payment/gateway'
+import {
+  canSubmitDepositCheckout,
+  recordPendingPriceAck,
+} from '@/payment/model'
 import {
   CheckoutError,
   checkoutErrorMessage,
@@ -69,7 +74,7 @@ export function ServiceBookingWizard() {
 }
 
 function ServiceBookingWorkspace() {
-  const { user } = useAuth()
+  const { user, version: sessionVersion } = useAuth()
   const navigate = useNavigate()
   const role = user?.role ?? 'PATIENT'
   const isReceptionist = role === 'RECEPTIONIST'
@@ -355,6 +360,18 @@ function ServiceBookingWorkspace() {
   const handleSubmitCheckout = async (event: React.FormEvent) => {
     event.preventDefault()
     if (!selectedService || !selectedSlot) return
+    if (
+      !canSubmitDepositCheckout(
+        isCheckoutEnabled,
+        isPaymentEnabled,
+        selectedService.depositVnd,
+      )
+    ) {
+      setSubmitError(
+        'Thanh toán đặt cọc trực tuyến chưa được kích hoạt. Hiện chỉ hỗ trợ đặt dịch vụ không yêu cầu đặt cọc hoặc vui lòng liên hệ lễ tân.',
+      )
+      return
+    }
     setSubmitError('')
 
     const signature = checkoutIntentSignature({
@@ -381,6 +398,13 @@ function ServiceBookingWorkspace() {
     await runSubmit(async () => {
       try {
         const result = await checkoutGateway.create(input)
+        // Track unacknowledged price changes in JS memory (never browser storage) across checkout & /payments/:id.
+        recordPendingPriceAck(sessionVersion, result.snapshot.appointmentId, {
+          displayedPriceVnd: selectedService.priceVnd,
+          displayedDepositVnd: selectedService.depositVnd,
+          snapshotPriceVnd: result.snapshot.priceVnd,
+          snapshotDepositVnd: result.snapshot.depositVnd,
+        })
         // Store snapshot in router memory state only (never localStorage/sessionStorage).
         void navigate(`/booking/checkout/${result.snapshot.appointmentId}`, {
           state: {
@@ -1073,9 +1097,32 @@ function ServiceBookingWorkspace() {
                 </div>
               </div>
 
+              {!canSubmitDepositCheckout(
+                isCheckoutEnabled,
+                isPaymentEnabled,
+                selectedService.depositVnd,
+              ) && (
+                <Alert variant="destructive" role="alert">
+                  <AlertCircle className="size-4" aria-hidden="true" />
+                  <AlertDescription className="text-xs leading-relaxed">
+                    Cổng thanh toán đặt cọc chưa được kích hoạt trên môi trường
+                    này. Không thể tạo phiên giữ chỗ cần cọc để tránh gián đoạn
+                    thanh toán; vui lòng chọn dịch vụ không yêu cầu đặt cọc hoặc
+                    liên hệ lễ tân.
+                  </AlertDescription>
+                </Alert>
+              )}
+
               <Button
                 type="submit"
-                disabled={submitting}
+                disabled={
+                  submitting ||
+                  !canSubmitDepositCheckout(
+                    isCheckoutEnabled,
+                    isPaymentEnabled,
+                    selectedService.depositVnd,
+                  )
+                }
                 className="h-11 w-full gap-2"
               >
                 <span>

@@ -38,6 +38,7 @@ export const notificationLabels = {
   APPOINTMENT_RESCHEDULED: 'Lịch khám đã được đổi giờ',
   APPOINTMENT_CANCELLED: 'Lịch khám đã được hủy',
   APPOINTMENT_CONFIRMED: 'Lịch khám đã được xác nhận',
+  PAYMENT_RECEIVED: 'Đã nhận tiền đặt cọc lịch khám',
 } as const
 export interface Notification {
   id: string

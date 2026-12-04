@@ -3,6 +3,7 @@ import {
   CalendarClock,
   CalendarDays,
   ClipboardList,
+  CreditCard,
   LayoutDashboard,
   Layers2,
   Settings2,
@@ -124,6 +125,15 @@ export const navigation = [
     title: 'Đặt lịch khám',
     icon: CalendarDays,
     description: 'Không gian đặt lịch và theo dõi lịch khám của bạn.',
+  },
+  {
+    path: '/payments',
+    roles: ['PATIENT', 'RECEPTIONIST', 'ADMIN'] as readonly Role[],
+    label: 'Thanh toán',
+    title: 'Quản lý thanh toán đặt cọc',
+    icon: CreditCard,
+    description:
+      'Theo dõi giao dịch đặt cọc, trạng thái xác minh và đối soát thanh toán.',
   },
   {
     path: '/reports',
