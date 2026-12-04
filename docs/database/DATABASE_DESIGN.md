@@ -1,4 +1,4 @@
-# Database Design — ClinicOS V1–V15
+# Database Design — ClinicOS V1–V16
 
 ## 1. Baseline và quy ước hiện hành
 
@@ -7,7 +7,7 @@ FR-01–FR-14 có implementation trong phạm vi source, không chứng nhận h
 FR-03/FR-05 đã đóng các gap bằng FIX-07C/D như [FEATURE_SCOPE](../requirements/FEATURE_SCOPE.md);
 S4-03 bổ sung catalog Backend, không chứng nhận full FR-16 Frontend integration.
 SQL migrations là source of truth, Hibernate chỉ validate.
-S4-03 bổ sung FR-16 Backend catalog. Inventory dưới đây mô tả schema sau V15, không tuyên bố production đã migrate.
+S4-03 bổ sung FR-16 Backend catalog. Inventory dưới đây mô tả schema sau V16, không tuyên bố production đã migrate.
 Evidence D01/D02 giữ trong phụ lục lịch sử cuối tài liệu, không phải schema hiện tại.
 [ERD D01](../../database/erd.mmd) là bản đề xuất cũ, chưa đồng bộ V14; không dùng để tạo DDL.
 
@@ -22,7 +22,7 @@ supporting indexes cho FK nếu cần, không phải các business unique key m�
 
 ## 2. Migration inventory
 
-Không rename/repair/clean hoặc sửa migration đã áp dụng. Fresh V1→V15 và upgrade V13→V14→V15
+Không rename/repair/clean hoặc sửa migration đã áp dụng. Fresh V1→V16 và upgrade V13→V14→V15→V16
 được test bằng QA isolated schemas, không dùng H2 thay MySQL.
 
 | Version | File SQL                                                                                                                                 |
@@ -43,7 +43,9 @@ Không rename/repair/clean hoặc sửa migration đã áp dụng. Fresh V1→V1
 | V14     | [V14__add_google_oauth_to_users.sql](../../backend/src/main/resources/db/migration/V14__add_google_oauth_to_users.sql)                   |
 | V15 | [V15__create_medical_services.sql](../../backend/src/main/resources/db/migration/V15__create_medical_services.sql) |
 
-## 3. Actual schema sau V15
+| V16 | [V16__appointment_checkout_metadata.sql](../../backend/src/main/resources/db/migration/V16__appointment_checkout_metadata.sql) |
+
+## 3. Actual schema sau V16
 
 Mỗi dòng giữ type/null/default/collation chính xác từ migration tương ứng; thứ tự nhóm theo version, không phải ordinal SQL.
 
@@ -643,3 +645,41 @@ Không sửa Service/Controller/Entity của BE. BE cần:
 
 Quan hệ Doctor/Patient trong ERD giữ nguyên cho D03/D04; 10 bảng ngoài users và các
 FK/booking/concurrency/medical authorization/audit/backup-restore vẫn chưa triển khai.
+
+## S4-04-A — V16 appointment checkout metadata
+
+Foundation development/QA; không tạo payment/refund/billing tables hoặc V17. V1–V15 giữ nguyên.
+Existing appointments được DEFAULT LEGACY, giữ ID/status/version và toàn bộ dữ liệu cũ;
+không backfill service, giá, cọc hoặc financial owner giả.
+
+| appointments column | Type / null / default |
+| --- | --- |
+| booking_mode | VARCHAR(16) ASCII/ascii_bin NOT NULL DEFAULT 'LEGACY' |
+| medical_service_id | BIGINT NULL, FK medical_services(id), DELETE/UPDATE RESTRICT |
+| service_code_snapshot | VARCHAR(32) ASCII/ascii_bin NULL |
+| service_name_snapshot | VARCHAR(120) NULL, table utf8mb4 collation |
+| price_snapshot_vnd | BIGINT NULL |
+| deposit_snapshot_vnd | BIGINT NULL |
+| slot_minutes_snapshot | SMALLINT NULL |
+| refund_policy_version | VARCHAR(32) ASCII/ascii_bin NULL |
+| refund_anchor_start_at | DATETIME(6) NULL, UTC |
+| financial_owner_user_id | BIGINT NULL, FK users(id), DELETE/UPDATE RESTRICT |
+| hold_expires_at | DATETIME(6) NULL, UTC |
+
+CHECK `chk_appointments_checkout`: LEGACY yêu cầu mọi metadata còn lại NULL; SERVICE yêu cầu
+service/code/name/price/deposit/duration/policy/anchor đầy đủ; code/name không blank, price ≥ 0,
+0 ≤ deposit ≤ price, slot 15/30/60, endAt = startAt + duration, policy `S4-V1`.
+Financial owner nullable cho walk-in, được snapshot tại booking, không chuyển khi relink.
+Zero deposit yêu cầu deadline NULL; positive deposit yêu cầu deadline = created_at + 10 phút.
+CHECK `chk_appointments_payment_hold`: AWAITING_PAYMENT chỉ SERVICE/cọc dương và startAt ≥ deadline.
+Status CHECK bổ sung AWAITING_PAYMENT; index `ix_appointments_status_hold_id(status,hold_expires_at,id)`.
+Generated active-slot column và UNIQUE V6 giữ nguyên: hold chiếm slot, CANCELLED giải phóng slot.
+Snapshot không update qua entity; hold expired giữ deadline/anchor và cancellation reason
+`PAYMENT_HOLD_EXPIRED`, không sửa PAID history vì chưa có payment persistence.
+
+Lock order: Specialty → MedicalService → Patient → Users tăng dần ID → Doctor → Schedule →
+Appointment → Notification/Audit. Expiry bỏ qua catalog, bắt đầu từ Patient. READ_COMMITTED
+cho checkout/expiry và appointment writers cần recheck; refresh state sau lock. Khi phát hiện
+expired slot thuộc patient khác, rollback checkout trước khi expire riêng rồi retry để không
+lấy ngược patient lock. Legacy reclaim cũng hoàn tất trước booking transaction. Không network I/O.
+Không tuyên bố deadlock-free tuyệt đối; FK/flush và transaction khác vẫn cần regression khi mở S4-05.

@@ -19,6 +19,9 @@ import org.springframework.data.repository.query.Param;
 
 public interface DoctorScheduleRepository extends JpaRepository<DoctorSchedule, Long>, JpaSpecificationExecutor<DoctorSchedule> {
 
+    @Query("select s.doctor.id from DoctorSchedule s where s.id=:id")
+    Optional<Long> findDoctorId(@Param("id") Long id);
+
     @Override
     @EntityGraph(attributePaths = {"doctor", "doctor.user", "doctor.specialty"})
     Page<DoctorSchedule> findAll(Specification<DoctorSchedule> spec, Pageable pageable);

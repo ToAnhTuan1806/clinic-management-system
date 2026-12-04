@@ -109,6 +109,54 @@ public class Appointment {
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
 
+    @Column(name="booking_mode",nullable=false,length=16,updatable=false)
+    private String bookingMode="LEGACY";
+    @ManyToOne(fetch=FetchType.LAZY)
+    @JoinColumn(name="medical_service_id",updatable=false) private MedicalService medicalService;
+    @Column(name="service_code_snapshot",length=32,updatable=false) private String serviceCodeSnapshot;
+    @Column(name="service_name_snapshot",length=120,updatable=false) private String serviceNameSnapshot;
+    @Column(name="price_snapshot_vnd",updatable=false) private Long priceSnapshotVnd;
+    @Column(name="deposit_snapshot_vnd",updatable=false) private Long depositSnapshotVnd;
+    @Column(name="slot_minutes_snapshot",updatable=false) private Short slotMinutesSnapshot;
+    @Column(name="refund_policy_version",length=32,updatable=false) private String refundPolicyVersion;
+    @Column(name="refund_anchor_start_at",updatable=false) private Instant refundAnchorStartAt;
+    @Column(name="financial_owner_user_id",updatable=false) private Long financialOwnerUserId;
+    @Column(name="hold_expires_at",updatable=false) private Instant holdExpiresAt;
+    @Transient private Instant checkoutMutationTime;
+
+    public void initializeCheckout(MedicalService service, Long owner, Instant now) {
+        if(id!=null || isServiceBooking()) throw new IllegalStateException("Checkout snapshot already exists.");
+        bookingMode="SERVICE"; medicalService=service;
+        serviceCodeSnapshot=service.getCode();serviceNameSnapshot=service.getName();
+        priceSnapshotVnd=service.getPriceVnd();depositSnapshotVnd=service.getDepositVnd();
+        slotMinutesSnapshot=service.getSlotMinutes();refundPolicyVersion="S4-V1";
+        refundAnchorStartAt=startAt;financialOwnerUserId=owner;
+        holdExpiresAt=depositSnapshotVnd>0 ? now.plusSeconds(600) : null;
+        status=holdExpiresAt==null ? AppointmentStatus.PENDING : AppointmentStatus.AWAITING_PAYMENT;
+        createdAt=now;updatedAt=now;
+    }
+    public boolean isServiceBooking() { return "SERVICE".equals(bookingMode); }
+    public MedicalService getMedicalService() { return medicalService; }
+    public String getServiceCodeSnapshot() { return serviceCodeSnapshot; }
+    public String getServiceNameSnapshot() { return serviceNameSnapshot; }
+    public Long getPriceSnapshotVnd() { return priceSnapshotVnd; }
+    public Long getDepositSnapshotVnd() { return depositSnapshotVnd; }
+    public Short getSlotMinutesSnapshot() { return slotMinutesSnapshot; }
+    public String getRefundPolicyVersion() { return refundPolicyVersion; }
+    public Instant getRefundAnchorStartAt() { return refundAnchorStartAt; }
+    public Long getFinancialOwnerUserId() { return financialOwnerUserId; }
+    public Instant getHoldExpiresAt() { return holdExpiresAt; }
+    public void cancelCheckout(User actor,String reason,Instant now) {
+        if(!isServiceBooking()) throw new IllegalStateException("Not a service booking.");
+        cancel(actor,reason);cancelledAt=now;checkoutMutationTime=now;
+    }
+    public void expireHold(Instant now) {
+        if(status!=AppointmentStatus.AWAITING_PAYMENT || holdExpiresAt==null || now.isBefore(holdExpiresAt))
+            throw new IllegalStateException("Hold is not expired.");
+        status=AppointmentStatus.CANCELLED;cancellationReason="PAYMENT_HOLD_EXPIRED";
+        cancelledAt=now;cancelledBy=null;checkoutMutationTime=now;
+    }
+
     public Appointment() {
     }
 
@@ -149,7 +197,8 @@ public class Appointment {
 
     @PreUpdate
     void preUpdate() {
-        updatedAt = Instant.now();
+        updatedAt = checkoutMutationTime == null ? Instant.now() : checkoutMutationTime;
+        checkoutMutationTime = null;
     }
 
     public Long getId() {

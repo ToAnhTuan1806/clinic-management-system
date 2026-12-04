@@ -36,9 +36,11 @@ class AppointmentServiceTest {
     private final UserRepository userRepository = mock(UserRepository.class);
     private final jakarta.persistence.EntityManager entityManager = mock(jakarta.persistence.EntityManager.class);
 
+    private final HoldExpirationService holds = mock(HoldExpirationService.class);
+    private final org.springframework.transaction.PlatformTransactionManager transactions = mock(org.springframework.transaction.PlatformTransactionManager.class);
     private final AppointmentService service = new AppointmentService(
             appointmentRepository, scheduleRepository, doctorRepository, patientRepository, userRepository, entityManager,
-            mock(NotificationService.class), mock(AuditLogService.class));
+            mock(NotificationService.class), mock(AuditLogService.class), mock(com.clinicmanagement.config.CheckoutConfiguration.class), holds, java.time.Clock.systemUTC(), transactions);
 
     private User patientUser;
     private Patient patient;
@@ -90,6 +92,8 @@ class AppointmentServiceTest {
         DoctorRepository.Links links = mock(DoctorRepository.Links.class);
         when(links.getUserId()).thenReturn(2L);
         when(doctorRepository.findLinks(20L)).thenReturn(Optional.of(links));
+        when(userRepository.findLocked(1L)).thenReturn(Optional.of(patientUser));
+        when(userRepository.findLocked(3L)).thenReturn(Optional.of(recUser));
         when(userRepository.findLocked(2L)).thenReturn(Optional.of(doctorUser));
         when(doctorRepository.findLocked(20L)).thenReturn(Optional.of(doctor));
     }
@@ -116,6 +120,9 @@ class AppointmentServiceTest {
 
         AppointmentBookingResult result = service.bookAppointment(patientAuth, request);
 
+        var boundary = inOrder(holds,transactions);
+        boundary.verify(holds).expireSlot(300L,slotStart);
+        boundary.verify(transactions).getTransaction(any());
         var locks = inOrder(patientRepository, userRepository, doctorRepository, entityManager);
         locks.verify(patientRepository).findLocked(10L);
         locks.verify(entityManager).refresh(patient);

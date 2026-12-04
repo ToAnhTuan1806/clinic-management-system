@@ -34,6 +34,19 @@ public interface AppointmentRepository extends JpaRepository<Appointment, Long>,
     @EntityGraph(attributePaths = {"patient", "doctor", "doctor.user", "doctor.specialty", "schedule", "createdBy", "cancelledBy", "rescheduledBy", "previousSchedule", "confirmedBy", "checkedInBy", "noShowBy"})
     Optional<Appointment> findByCreatedByIdAndRequestKey(Long createdById, String requestKey);
 
+    interface CheckoutLinks {
+        Long getPatientId(); Long getDoctorId(); Long getScheduleId(); Long getCreatorId(); Long getOwnerId();
+    }
+    @Query("select a.patient.id as patientId,a.doctor.id as doctorId,a.schedule.id as scheduleId,a.createdBy.id as creatorId,a.financialOwnerUserId as ownerId from Appointment a where a.id=:id")
+    Optional<CheckoutLinks> findCheckoutLinks(@Param("id") Long id);
+    @Query("select a.id from Appointment a where a.status=com.clinicmanagement.entity.AppointmentStatus.AWAITING_PAYMENT and a.holdExpiresAt<=:now order by a.holdExpiresAt,a.id")
+    List<Long> findExpiredHolds(@Param("now") Instant now, Pageable page);
+    @Query("select a.id from Appointment a where a.doctor.id=:doctorId and a.startAt=:start and a.status=com.clinicmanagement.entity.AppointmentStatus.AWAITING_PAYMENT and a.holdExpiresAt<=:now")
+    List<Long> findExpiredAtSlot(@Param("doctorId") Long doctorId,@Param("start") Instant start,@Param("now") Instant now);
+    @Query("select a from Appointment a where a.doctor.id=:doctorId and a.startAt=:start and a.status<>com.clinicmanagement.entity.AppointmentStatus.CANCELLED")
+    List<Appointment> findOccupants(@Param("doctorId") Long doctorId,@Param("start") Instant start);
+    boolean existsByPatientIdAndStatus(Long patientId, AppointmentStatus status);
+
     boolean existsByAppointmentCode(String appointmentCode);
 
     @Query("SELECT COUNT(a) > 0 FROM Appointment a WHERE a.doctor.id = :doctorId AND a.startAt = :startAt AND a.status <> :excludedStatus")
