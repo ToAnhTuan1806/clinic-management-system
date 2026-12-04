@@ -14,6 +14,65 @@ export const isFinanceEnabled = import.meta.env.VITE_FINANCE_ENABLED === 'true'
 export const isFinanceMock =
   import.meta.env.DEV && import.meta.env.VITE_FINANCE_MOCK === 'true'
 
+/** FIN-FINAL-03: Existing checkout snapshots remain safely readable when creation gate is OFF if payment or finance is ON. */
+export function canReadExistingCheckout(
+  checkoutEnabled: boolean,
+  paymentEnabled: boolean,
+  financeEnabled: boolean,
+): boolean {
+  return checkoutEnabled || paymentEnabled || financeEnabled
+}
+
+export interface CancellationGateState {
+  needsPreview: boolean
+  blockedByFinanceFlag: boolean
+  blockedByPreviewError: boolean
+  canSubmit: boolean
+}
+
+/**
+ * FIN-FINAL-03: Never rely on checkout creation flag to protect existing SERVICE appointments.
+ * Whenever booking & refund gateways are aligned on a live/mock backend, probe cancellation-preview
+ * so SERVICE appointments fail closed instead of sending a legacy cancellation payload when VITE_FINANCE_ENABLED=false.
+ */
+export function resolveCancellationGateState(options: {
+  financeEnabled: boolean
+  bookingGatewayMode: 'pending' | 'mock' | 'real'
+  refundGatewayMode: 'pending' | 'mock' | 'real'
+  previewLoaded: boolean
+  previewError: boolean
+  previewPolicyVersion: string | null
+  previewCanCancel: boolean
+}): CancellationGateState {
+  const gatewaysAligned =
+    options.refundGatewayMode !== 'pending' &&
+    options.bookingGatewayMode === options.refundGatewayMode
+  const needsPreview = options.financeEnabled || gatewaysAligned
+  const blockedByFinanceFlag = Boolean(
+    !options.financeEnabled &&
+    options.previewLoaded &&
+    options.previewPolicyVersion !== null,
+  )
+  const blockedByPreviewError = Boolean(
+    needsPreview && !options.previewLoaded && options.previewError,
+  )
+  const canSubmit = !needsPreview
+    ? true
+    : options.financeEnabled
+      ? options.previewLoaded &&
+        !options.previewError &&
+        options.previewCanCancel
+      : options.previewLoaded &&
+        !options.previewError &&
+        options.previewPolicyVersion === null
+  return {
+    needsPreview,
+    blockedByFinanceFlag,
+    blockedByPreviewError,
+    canSubmit,
+  }
+}
+
 /** Signed canonical integer VND string (only netCashFlowVnd may be negative). */
 export const validSignedArbitraryVnd = (value: unknown): value is string =>
   typeof value === 'string' && /^-?(0|[1-9]\d*)$/.test(value) && value !== '-0'

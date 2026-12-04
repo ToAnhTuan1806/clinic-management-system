@@ -13,6 +13,8 @@ export interface CheckoutCreateInput {
   scheduleId: string
   startAt: string
   requestKey: string
+  expectedPriceVnd: string
+  expectedDepositVnd: string
   reason?: string
   patientId?: string
 }
@@ -72,6 +74,8 @@ export function checkoutIntentSignature(input: {
   medicalServiceId: string
   scheduleId: string
   startAt: string
+  expectedPriceVnd: string
+  expectedDepositVnd: string
   patientId?: string
   reason?: string
 }): string {
@@ -79,6 +83,8 @@ export function checkoutIntentSignature(input: {
     input.medicalServiceId.trim(),
     input.scheduleId.trim(),
     input.startAt.trim(),
+    input.expectedPriceVnd.trim(),
+    input.expectedDepositVnd.trim(),
     (input.patientId ?? '').trim(),
     (input.reason ?? '').trim(),
   ])
@@ -111,6 +117,22 @@ export function validateCheckoutInput(
   const key = input.requestKey.trim()
   if (!key || key.length > 64) {
     errors.requestKey = 'Khóa yêu cầu không hợp lệ.'
+  }
+  const priceOk = validCanonicalVnd(input.expectedPriceVnd)
+  const depositOk = validCanonicalVnd(input.expectedDepositVnd)
+  if (!priceOk) {
+    errors.expectedPriceVnd = 'Giá dịch vụ xác nhận không hợp lệ.'
+  }
+  if (!depositOk) {
+    errors.expectedDepositVnd = 'Tiền đặt cọc xác nhận không hợp lệ.'
+  }
+  if (
+    priceOk &&
+    depositOk &&
+    BigInt(input.expectedDepositVnd) > BigInt(input.expectedPriceVnd)
+  ) {
+    errors.expectedDepositVnd =
+      'Tiền đặt cọc xác nhận không được lớn hơn giá dịch vụ.'
   }
   if (input.reason && input.reason.trim().length > 500) {
     errors.reason = 'Lý do khám tối đa 500 ký tự.'
@@ -146,6 +168,8 @@ export { formatVndCurrency, isAllowedSlotMinutes }
 const checkoutMessages: Record<string, string> = {
   CHECKOUT_NOT_AVAILABLE:
     'Chức năng đặt lịch theo dịch vụ tạm thời chưa sẵn sàng trên máy chủ. Vui lòng thử lại sau.',
+  CHECKOUT_PRICE_CHANGED:
+    'Giá hoặc tiền đặt cọc của dịch vụ vừa thay đổi trên hệ thống. Chưa có lịch khám nào được tạo — vui lòng xem mức giá mới và xác nhận lại nếu bạn muốn tiếp tục.',
   BOOKING_FLOW_CHANGED:
     'Quy trình đặt lịch đã được cập nhật. Vui lòng tải lại trang để tiếp tục.',
   MEDICAL_SERVICE_INACTIVE:

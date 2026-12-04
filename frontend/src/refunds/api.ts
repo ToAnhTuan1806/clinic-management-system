@@ -10,6 +10,7 @@ import {
   REFUND_REASONS,
   REFUND_STATUSES,
   isIsoInstant,
+  validArbitraryVnd,
   validBigIntId,
   validCanonicalVnd,
   type CancellationPreview,
@@ -319,19 +320,19 @@ export function decodeRefundEligibilityEnvelope(
 
   const receiptId = validBigIntId(row.receiptId) ? row.receiptId : invalid()
   const amountVnd =
-    validCanonicalVnd(row.amountVnd) && BigInt(row.amountVnd) > 0n
+    validArbitraryVnd(row.amountVnd) && BigInt(row.amountVnd) > 0n
       ? row.amountVnd
       : invalid()
-  const allocatedVnd = validCanonicalVnd(row.allocatedVnd)
+  const allocatedVnd = validArbitraryVnd(row.allocatedVnd)
     ? row.allocatedVnd
     : invalid()
-  const reservedRefundVnd = validCanonicalVnd(row.reservedRefundVnd)
+  const reservedRefundVnd = validArbitraryVnd(row.reservedRefundVnd)
     ? row.reservedRefundVnd
     : invalid()
-  const completedRefundVnd = validCanonicalVnd(row.completedRefundVnd)
+  const completedRefundVnd = validArbitraryVnd(row.completedRefundVnd)
     ? row.completedRefundVnd
     : invalid()
-  const refundableVnd = validCanonicalVnd(row.refundableVnd)
+  const refundableVnd = validArbitraryVnd(row.refundableVnd)
     ? row.refundableVnd
     : invalid()
   const canRefund =
@@ -351,7 +352,8 @@ export function decodeRefundEligibilityEnvelope(
       BigInt(reservedRefundVnd) +
       BigInt(completedRefundVnd) +
       BigInt(refundableVnd)
-    if (totalUsed !== BigInt(amountVnd)) invalid()
+    // FIN-FINAL-02: conservation allows policy-capped refundableVnd <= available, while rejecting over-allocation.
+    if (totalUsed > BigInt(amountVnd)) invalid()
   } else {
     if (refundableVnd !== '0' || blockedReason === null) invalid()
   }

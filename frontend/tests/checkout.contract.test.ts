@@ -172,13 +172,15 @@ describe('S4-04-B Checkout Contract, Feature Gate, Money, Countdown & Lifecycle'
     })
     const api = createCheckoutApi(client)
 
-    // PATIENT request omits patientId and all forbidden fields
+    // PATIENT request includes required expectedPriceVnd/expectedDepositVnd and omits patientId and all forbidden fields
     login('PATIENT', '50')
     const r1 = await api.create({
       medicalServiceId: '1',
       scheduleId: '100',
       startAt: '2026-12-05T02:00:00Z',
       requestKey: 'req-uuid-1',
+      expectedPriceVnd: '300000',
+      expectedDepositVnd: '50000',
       reason: ' Khám tổng quát ',
     })
     expect(r1.replayed).toBe(false)
@@ -188,6 +190,8 @@ describe('S4-04-B Checkout Contract, Feature Gate, Money, Countdown & Lifecycle'
       scheduleId: '100',
       startAt: '2026-12-05T02:00:00Z',
       requestKey: 'req-uuid-1',
+      expectedPriceVnd: '300000',
+      expectedDepositVnd: '50000',
       reason: 'Khám tổng quát',
     })
     for (const forbidden of [
@@ -203,6 +207,47 @@ describe('S4-04-B Checkout Contract, Feature Gate, Money, Countdown & Lifecycle'
       expect(captured[0].body).not.toHaveProperty(forbidden)
     }
 
+    // Zero-deposit checkout also requires both expectedPriceVnd and expectedDepositVnd ("0")
+    await api.create({
+      medicalServiceId: '3',
+      scheduleId: '101',
+      startAt: '2026-12-05T03:00:00Z',
+      requestKey: 'req-uuid-zero',
+      expectedPriceVnd: '250000',
+      expectedDepositVnd: '0',
+    })
+    expect(captured[1].body).toEqual({
+      medicalServiceId: '3',
+      scheduleId: '101',
+      startAt: '2026-12-05T03:00:00Z',
+      requestKey: 'req-uuid-zero',
+      expectedPriceVnd: '250000',
+      expectedDepositVnd: '0',
+    })
+
+    // Rejects missing, partial, malformed, numeric, or deposit > price quotes client-side (400 VALIDATION_FAILED)
+    for (const badQuote of [
+      { expectedPriceVnd: '', expectedDepositVnd: '' },
+      { expectedPriceVnd: '300000', expectedDepositVnd: '' },
+      { expectedPriceVnd: '', expectedDepositVnd: '50000' },
+      { expectedPriceVnd: '300000', expectedDepositVnd: '400000' },
+      { expectedPriceVnd: '0300000', expectedDepositVnd: '50000' },
+      {
+        expectedPriceVnd: 300000 as unknown as string,
+        expectedDepositVnd: '50000',
+      },
+    ]) {
+      await expect(
+        api.create({
+          medicalServiceId: '1',
+          scheduleId: '100',
+          startAt: '2026-12-05T02:00:00Z',
+          requestKey: 'req-bad-quote',
+          ...badQuote,
+        }),
+      ).rejects.toMatchObject({ code: 'VALIDATION_FAILED', status: 400 })
+    }
+
     // Idempotent replay 200 OK
     nextStatus = 200
     const r2 = await api.create({
@@ -210,6 +255,8 @@ describe('S4-04-B Checkout Contract, Feature Gate, Money, Countdown & Lifecycle'
       scheduleId: '100',
       startAt: '2026-12-05T02:00:00Z',
       requestKey: 'req-uuid-1',
+      expectedPriceVnd: '300000',
+      expectedDepositVnd: '50000',
     })
     expect(r2.replayed).toBe(true)
 
@@ -221,16 +268,24 @@ describe('S4-04-B Checkout Contract, Feature Gate, Money, Countdown & Lifecycle'
       scheduleId: '100',
       startAt: '2026-12-05T02:00:00Z',
       requestKey: 'req-uuid-2',
+      expectedPriceVnd: '300000',
+      expectedDepositVnd: '50000',
       patientId: '50',
     })
-    expect(captured[2].body).toMatchObject({ patientId: '50' })
+    expect(captured[3].body).toMatchObject({
+      patientId: '50',
+      expectedPriceVnd: '300000',
+      expectedDepositVnd: '50000',
+    })
 
-    // Stable intent signature
+    // Stable intent signature reflects slot and confirmed quote changes
     expect(
       checkoutIntentSignature({
         medicalServiceId: '1',
         scheduleId: '100',
         startAt: '2026-12-05T02:00:00Z',
+        expectedPriceVnd: '300000',
+        expectedDepositVnd: '50000',
         reason: 'Test',
       }),
     ).not.toBe(
@@ -238,6 +293,27 @@ describe('S4-04-B Checkout Contract, Feature Gate, Money, Countdown & Lifecycle'
         medicalServiceId: '1',
         scheduleId: '100',
         startAt: '2026-12-05T02:30:00Z',
+        expectedPriceVnd: '300000',
+        expectedDepositVnd: '50000',
+        reason: 'Test',
+      }),
+    )
+    expect(
+      checkoutIntentSignature({
+        medicalServiceId: '1',
+        scheduleId: '100',
+        startAt: '2026-12-05T02:00:00Z',
+        expectedPriceVnd: '300000',
+        expectedDepositVnd: '50000',
+        reason: 'Test',
+      }),
+    ).not.toBe(
+      checkoutIntentSignature({
+        medicalServiceId: '1',
+        scheduleId: '100',
+        startAt: '2026-12-05T02:00:00Z',
+        expectedPriceVnd: '350000',
+        expectedDepositVnd: '50000',
         reason: 'Test',
       }),
     )
@@ -247,6 +323,7 @@ describe('S4-04-B Checkout Contract, Feature Gate, Money, Countdown & Lifecycle'
     login('PATIENT', '50')
     const codes: [number, string][] = [
       [503, 'CHECKOUT_NOT_AVAILABLE'],
+      [409, 'CHECKOUT_PRICE_CHANGED'],
       [409, 'BOOKING_FLOW_CHANGED'],
       [409, 'MEDICAL_SERVICE_INACTIVE'],
       [409, 'SERVICE_SPECIALTY_MISMATCH'],

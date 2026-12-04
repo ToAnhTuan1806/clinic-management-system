@@ -155,6 +155,16 @@ export function createMedicalServiceMock({
     return inactiveSpecialtyIds.has(specialtyId)
   }
 
+  function withOverrides(item: MedicalService): MedicalService {
+    if (
+      typeof window !== 'undefined' &&
+      window.__serviceCatalogMockOverrides?.[item.id]
+    ) {
+      return { ...item, ...window.__serviceCatalogMockOverrides[item.id] }
+    }
+    return { ...item }
+  }
+
   return {
     mode: 'mock',
     async list(query: MedicalServiceQuery, signal?: AbortSignal) {
@@ -163,6 +173,7 @@ export function createMedicalServiceMock({
       const onlyActiveForRole =
         user.role === 'DOCTOR' || user.role === 'PATIENT'
       const filtered = items
+        .map(withOverrides)
         .filter((item) => {
           if (onlyActiveForRole && !item.isActive) return false
           if (query.active === 'active' && !item.isActive) return false
@@ -195,14 +206,15 @@ export function createMedicalServiceMock({
       if (!validBigIntId(id)) {
         throw new MedicalServiceError('RESOURCE_NOT_FOUND', 404)
       }
-      const found = items.find((item) => item.id === id)
+      const foundRaw = items.find((item) => item.id === id)
+      const found = foundRaw ? withOverrides(foundRaw) : undefined
       if (
         !found ||
         ((user.role === 'DOCTOR' || user.role === 'PATIENT') && !found.isActive)
       ) {
         throw new MedicalServiceError('RESOURCE_NOT_FOUND', 404)
       }
-      return { ...found }
+      return found
     },
 
     async create(draft: MedicalServiceDraft, signal?: AbortSignal) {
@@ -347,6 +359,15 @@ declare global {
     __serviceCatalogMockFault?: 0 | 401 | 403 | 500
     __serviceCatalogForceConflictId?: string
     __serviceCatalogInactiveSpecialties?: string[]
+    __serviceCatalogMockOverrides?: Record<
+      string,
+      Partial<
+        Pick<
+          MedicalService,
+          'priceVnd' | 'depositVnd' | 'slotMinutes' | 'isActive' | 'version'
+        >
+      >
+    >
     __serviceCatalogMockGate?: { wait: Promise<void>; calls: number }
   }
 }

@@ -724,3 +724,159 @@ test('MOCK ONLY — S4-06-B Cancellation Preview, Refund Lifecycle, Admin Reconc
   expect(pageErrors).toEqual([])
   expect(consoleErrors).toEqual([])
 })
+
+test('MOCK ONLY — S4-07-B Durable Price Confirmation (409 CHECKOUT_PRICE_CHANGED, Decline, Reconfirm, Deposit 0->Positive, Timeout Same requestKey) (FINAL-FE01–FINAL-FE06)', async ({
+  page,
+}) => {
+  const pageErrors: string[] = []
+  const consoleErrors: string[] = []
+  page.on('pageerror', (err) => pageErrors.push(err.message))
+  page.on('console', (msg) => {
+    if (
+      msg.type() === 'error' &&
+      !/^Failed to load resource:/.test(msg.text())
+    ) {
+      consoleErrors.push(msg.text())
+    }
+  })
+
+  const tomorrow = getTomorrowVnDate()
+
+  await page.goto('/login')
+  await page
+    .getByRole('heading', { name: 'Chào mừng trở lại', level: 1 })
+    .waitFor()
+  await establishMockSession(page, 'PATIENT', '50')
+  await expect(page).toHaveURL(/\/booking$/)
+
+  // 1) Select GENERAL_CHECKUP (300.000 / 50.000) -> reach Step 4
+  await page
+    .getByRole('listitem')
+    .filter({ has: page.getByText('GENERAL_CHECKUP', { exact: true }) })
+    .getByRole('button', { name: 'Chọn dịch vụ này' })
+    .click()
+  await page
+    .getByRole('listitem')
+    .filter({ has: page.getByText('DEMO · Bác sĩ 01', { exact: true }) })
+    .getByRole('button', { name: 'Chọn bác sĩ' })
+    .click()
+  await page.locator('#checkout-date').fill(tomorrow)
+  await page
+    .getByRole('button', { name: /\d{2}:\d{2}\s*-\s*\d{2}:\d{2}/ })
+    .first()
+    .click()
+
+  // Simulate timeout / unknown outcome FIRST -> verify explicit retry preserves SAME requestKey
+  await page.evaluate(() => {
+    window.__checkoutMockObservedKeys = []
+    window.__checkoutMockFault = 'NETWORK_TIMEOUT'
+  })
+  await page
+    .getByRole('button', { name: 'Tạo phiên giữ chỗ & Tiếp tục' })
+    .click()
+  await expect(page.getByRole('alert')).toContainText(
+    'Không rõ kết quả từ máy chủ',
+  )
+  await expect(page).toHaveURL(/\/booking$/)
+
+  // Now clear timeout fault, mutate authoritative catalog price & deposit mid-flight -> 409 CHECKOUT_PRICE_CHANGED
+  await page.evaluate(() => {
+    window.__checkoutMockFault = 0
+    window.__serviceCatalogMockOverrides = {
+      '1': { priceVnd: '360000', depositVnd: '80000' },
+    }
+  })
+  await page
+    .getByRole('button', { name: 'Tạo phiên giữ chỗ & Tiếp tục' })
+    .click()
+
+  // Same requestKey was sent on timeout retry before price change!
+  const keysBeforeReconfirm = await page.evaluate(
+    () => window.__checkoutMockObservedKeys ?? [],
+  )
+  expect(keysBeforeReconfirm.length).toBe(2)
+  expect(keysBeforeReconfirm[0]).toBe(keysBeforeReconfirm[1])
+
+  // Must remain on /booking (no booking created, no QR), show old vs new diff, and require explicit reconfirmation
+  await expect(page).toHaveURL(/\/booking$/)
+  const pricePanel = page.getByTestId('checkout-price-changed-panel')
+  await expect(pricePanel).toBeVisible()
+  await expect(pricePanel).toContainText('300.000 ₫')
+  await expect(pricePanel).toContainText('360.000 ₫')
+  await expect(pricePanel).toContainText('50.000 ₫')
+  await expect(pricePanel).toContainText('80.000 ₫')
+  await expect(
+    pricePanel.getByRole('button', {
+      name: 'Xác nhận giá mới & tiếp tục đặt lịch',
+    }),
+  ).toBeDisabled()
+
+  // User declines -> returns to Step 1 without creating any booking
+  await pricePanel
+    .getByRole('button', { name: 'Hủy & chọn dịch vụ khác' })
+    .click()
+  await expect(page).toHaveURL(/\/booking$/)
+  await expect(page.locator('#checkout-service-search')).toBeVisible()
+
+  // 2) Test 0 -> positive deposit transition (PEDIATRIC_VISIT starts 250.000 / 0 -> changes to 250.000 / 60.000)
+  await page.evaluate(() => {
+    window.__serviceCatalogMockOverrides = {}
+    window.__checkoutMockObservedKeys = []
+  })
+  await page
+    .getByRole('listitem')
+    .filter({ has: page.getByText('PEDIATRIC_VISIT', { exact: true }) })
+    .getByRole('button', { name: 'Chọn dịch vụ này' })
+    .click()
+  await page
+    .getByRole('listitem')
+    .filter({ has: page.getByText('DEMO · Bác sĩ 04', { exact: true }) })
+    .getByRole('button', { name: 'Chọn bác sĩ' })
+    .click()
+  await page.locator('#checkout-date').fill(tomorrow)
+  await page
+    .getByRole('button', { name: /\d{2}:\d{2}\s*-\s*\d{2}:\d{2}/ })
+    .first()
+    .click()
+
+  // Admin raises deposit from 0 -> 60.000 before user submits
+  await page.evaluate(() => {
+    window.__serviceCatalogMockOverrides = {
+      '3': { priceVnd: '250000', depositVnd: '60000' },
+    }
+  })
+  await page.getByRole('button', { name: 'Xác nhận đặt lịch khám' }).click()
+
+  const zeroToPosPanel = page.getByTestId('checkout-price-changed-panel')
+  await expect(zeroToPosPanel).toBeVisible()
+  await expect(zeroToPosPanel).toContainText('60.000 ₫')
+  await expect(zeroToPosPanel).toContainText('Chờ thanh toán')
+
+  // Explicitly reconfirm -> sends NEW requestKey with updated quote -> creates AWAITING_PAYMENT checkout with QR
+  await zeroToPosPanel.locator('#checkout-price-reconfirm').check()
+  await zeroToPosPanel
+    .getByRole('button', { name: 'Xác nhận giá mới & tiếp tục đặt lịch' })
+    .click()
+
+  await expect(page).toHaveURL(/\/booking\/checkout\/\d+$/)
+  await expect(
+    page.getByRole('heading', { name: 'Đang giữ chỗ — Thanh toán đặt cọc' }),
+  ).toBeVisible()
+  await expect(page.getByText('60.000 ₫').first()).toBeVisible()
+
+  const keysAfterReconfirm = await page.evaluate(
+    () => window.__checkoutMockObservedKeys ?? [],
+  )
+  expect(keysAfterReconfirm.length).toBe(2)
+  expect(keysAfterReconfirm[1]).not.toBe(keysAfterReconfirm[0])
+
+  // Clean up mock overrides
+  await page.evaluate(() => {
+    delete window.__serviceCatalogMockOverrides
+    delete window.__checkoutMockObservedKeys
+    window.__checkoutMockFault = 0
+  })
+
+  expect(pageErrors).toEqual([])
+  expect(consoleErrors).toEqual([])
+})

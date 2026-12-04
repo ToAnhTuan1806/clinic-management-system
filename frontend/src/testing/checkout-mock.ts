@@ -188,12 +188,16 @@ export function createCheckoutMock({
       const fault = window.__checkoutMockFault
       if (fault === 'CHECKOUT_NOT_AVAILABLE')
         throw new CheckoutError('CHECKOUT_NOT_AVAILABLE', 503)
+      if (fault === 'CHECKOUT_PRICE_CHANGED')
+        throw new CheckoutError('CHECKOUT_PRICE_CHANGED', 409)
       if (fault === 'BOOKING_FLOW_CHANGED')
         throw new CheckoutError('BOOKING_FLOW_CHANGED', 409)
       if (fault === 'SLOT_ALREADY_BOOKED')
         throw new CheckoutError('SLOT_ALREADY_BOOKED', 409)
       if (fault === 'PAYMENT_HOLD_TOO_CLOSE')
         throw new CheckoutError('PAYMENT_HOLD_TOO_CLOSE', 409)
+      if (fault === 'NETWORK_TIMEOUT')
+        throw new CheckoutError('NETWORK_ERROR', 0)
       if (fault === 401) throw new CheckoutError('UNAUTHENTICATED', 401)
       if (fault === 500) throw new CheckoutError('INTERNAL_ERROR', 500)
     }
@@ -237,9 +241,27 @@ export function createCheckoutMock({
     }
   }
 
+  function resolveService(id: string): MockServiceDef | undefined {
+    const base = services.find((s) => s.id === id)
+    if (!base) return undefined
+    if (
+      typeof window !== 'undefined' &&
+      window.__serviceCatalogMockOverrides?.[id]
+    ) {
+      return { ...base, ...window.__serviceCatalogMockOverrides[id] }
+    }
+    return base
+  }
+
   return {
     mode: 'mock',
     async create(input: CheckoutCreateInput, signal?: AbortSignal) {
+      if (typeof window !== 'undefined') {
+        window.__checkoutMockObservedKeys = [
+          ...(window.__checkoutMockObservedKeys ?? []),
+          input.requestKey.trim(),
+        ]
+      }
       const user = await access(signal)
       if (user.role !== 'PATIENT' && user.role !== 'RECEPTIONIST') {
         throw new CheckoutError('ACCESS_DENIED', 403)
@@ -254,11 +276,13 @@ export function createCheckoutMock({
         medicalServiceId: input.medicalServiceId,
         scheduleId: input.scheduleId,
         startAt: input.startAt,
+        expectedPriceVnd: input.expectedPriceVnd,
+        expectedDepositVnd: input.expectedDepositVnd,
         patientId: user.role === 'RECEPTIONIST' ? input.patientId : undefined,
         reason: input.reason,
       })
 
-      // Idempotency check (scoped per actor)
+      // Idempotency check FIRST (scoped per actor): replay returns original snapshot unchanged even if catalog changed later.
       const scopedKey = `${user.id}:${input.requestKey.trim()}`
       const existing = byRequestKey.get(scopedKey)
       if (existing) {
@@ -276,10 +300,17 @@ export function createCheckoutMock({
         }
       }
 
-      const service = services.find((s) => s.id === input.medicalServiceId)
+      const service = resolveService(input.medicalServiceId)
       if (!service) throw new CheckoutError('RESOURCE_NOT_FOUND', 404)
       if (!service.isActive) {
         throw new CheckoutError('MEDICAL_SERVICE_INACTIVE', 409)
+      }
+      // PAY-FINAL-01 durable price confirmation: compare expected quote against authoritative catalog BEFORE mutating state.
+      if (
+        input.expectedPriceVnd !== service.priceVnd ||
+        input.expectedDepositVnd !== service.depositVnd
+      ) {
+        throw new CheckoutError('CHECKOUT_PRICE_CHANGED', 409)
       }
 
       const schedule = resolveSchedule(input.scheduleId, service)
@@ -408,11 +439,14 @@ declare global {
       | 401
       | 500
       | 'CHECKOUT_NOT_AVAILABLE'
+      | 'CHECKOUT_PRICE_CHANGED'
       | 'BOOKING_FLOW_CHANGED'
       | 'SLOT_ALREADY_BOOKED'
       | 'PAYMENT_HOLD_TOO_CLOSE'
+      | 'NETWORK_TIMEOUT'
     __checkoutMockTimeOffsetMs?: number
     __checkoutMockHoldDurationMs?: number
+    __checkoutMockObservedKeys?: string[]
     __checkoutMockGate?: { wait: Promise<void>; calls: number }
   }
 }
