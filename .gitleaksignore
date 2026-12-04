@@ -3,3 +3,6 @@
 
 # Approved S4-05-A-FIX01: public payOS documentation HMAC example; active test now uses a synthetic key.
 2876f0b4e241344d09ba0b957e6b5ef8838432ec:backend/src/test/java/com/clinicmanagement/PayOSPaymentProviderTest.java:generic-api-key:84
+
+# Verified false positive: synthetic refund idempotency requestKey in finance mock contract test.
+3903872b747dcdf65860a1c552e6d34661c52fc2:frontend/tests/finance.contract.test.ts:generic-api-key:472
