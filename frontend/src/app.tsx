@@ -22,6 +22,10 @@ const Booking = lazy(() => import('@/pages/booking'))
 const BookingCheckout = lazy(() => import('@/pages/booking-checkout'))
 const Payments = lazy(() => import('@/pages/payments'))
 const PaymentDetail = lazy(() => import('@/pages/payment-detail'))
+const Refunds = lazy(() => import('@/pages/refunds'))
+const RefundDetail = lazy(() => import('@/pages/refund-detail'))
+const Bills = lazy(() => import('@/pages/bills'))
+const BillDetail = lazy(() => import('@/pages/bill-detail'))
 const Forbidden = lazy(() => import('@/pages/forbidden'))
 const NotFound = lazy(() => import('@/pages/not-found'))
 const Directory = lazy(() => import('@/pages/directory'))
@@ -53,8 +57,12 @@ function RouteEffects() {
           ? 'Giữ chỗ & Thanh toán'
           : pathname.startsWith('/payments/')
             ? 'Chi tiết thanh toán'
-            : (navigation.find((item) => item.path === pathname)?.label ??
-              'Không tìm thấy')
+            : pathname.startsWith('/refunds/')
+              ? 'Chi tiết hoàn tiền'
+              : pathname.startsWith('/bills/')
+                ? 'Chi tiết hóa đơn nội bộ'
+                : (navigation.find((item) => item.path === pathname)?.label ??
+                  'Không tìm thấy')
     document.title = `${label} · ClinicOS`
     if (previous.current !== pathname) {
       document.getElementById('main-content')?.focus({ preventScroll: true })
@@ -106,6 +114,10 @@ export default function App() {
                               <Booking />
                             ) : item.path === '/payments' ? (
                               <Payments />
+                            ) : item.path === '/refunds' ? (
+                              <Refunds />
+                            ) : item.path === '/bills' ? (
+                              <Bills />
                             ) : item.path === '/appointments' ? (
                               <Appointments />
                             ) : item.path === '/reception/appointments' ? (
@@ -155,6 +167,8 @@ export default function App() {
                         element={<BookingCheckout />}
                       />
                       <Route path="/payments/:id" element={<PaymentDetail />} />
+                      <Route path="/refunds/:id" element={<RefundDetail />} />
+                      <Route path="/bills/:id" element={<BillDetail />} />
                     </Route>
                     <Route path="/forbidden" element={<Forbidden />} />
                     <Route path="*" element={<NotFound />} />

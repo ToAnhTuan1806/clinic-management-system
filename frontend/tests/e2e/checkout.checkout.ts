@@ -464,3 +464,263 @@ test('MOCK ONLY — S4-05-B QR Payment Experience, Provider States, Return URL V
   expect(pageErrors).toEqual([])
   expect(consoleErrors).toEqual([])
 })
+
+test('MOCK ONLY — S4-06-B Cancellation Preview, Refund Lifecycle, Admin Reconciliation, Internal Bills/Receipts, Financial Dashboard, RBAC & 320px/Dark Mode (FE-FIN04–FE-FIN22)', async ({
+  page,
+}) => {
+  const pageErrors: string[] = []
+  const consoleErrors: string[] = []
+  page.on('pageerror', (err) => pageErrors.push(err.message))
+  page.on('console', (msg) => {
+    if (
+      msg.type() === 'error' &&
+      !/^Failed to load resource:/.test(msg.text())
+    ) {
+      consoleErrors.push(msg.text())
+    }
+  })
+
+  await page.route('**/api/v1/reports/visits*', async (route) => {
+    const url = new URL(route.request().url())
+    return route.fulfill({
+      json: {
+        data: {
+          from: url.searchParams.get('from') ?? '2026-12-01',
+          to: url.searchParams.get('to') ?? '2026-12-04',
+          timezone: 'Asia/Ho_Chi_Minh',
+          totalAppointments: 0,
+          appointmentsByStatus: {
+            PENDING: 0,
+            CONFIRMED: 0,
+            CHECKED_IN: 0,
+            IN_PROGRESS: 0,
+            COMPLETED: 0,
+            CANCELLED: 0,
+            NO_SHOW: 0,
+          },
+          checkedInCount: 0,
+          completedCount: 0,
+          uniquePatients: 0,
+          dailyVisits: [],
+          byDoctor: [],
+          bySpecialty: [],
+        },
+      },
+    })
+  })
+
+  await page.goto('/login')
+  await page
+    .getByRole('heading', { name: 'Chào mừng trở lại', level: 1 })
+    .waitFor()
+
+  // ==================== FE-FIN04–FE-FIN07, FE-FIN08, FE-FIN12, FE-FIN14: PATIENT Views ====================
+  await establishMockSession(page, 'PATIENT', '50')
+
+  // Cancellation preview on /appointments shows S4-V1 refund policy & breakdown
+  await navigate(page, '/appointments')
+  await page
+    .getByRole('button', { name: /Hủy lịch/ })
+    .first()
+    .click()
+  await expect(page.getByText('Dự kiến hoàn tiền (máy chủ tính)')).toBeVisible()
+  await expect(page.getByText('Chính sách S4-V1')).toBeVisible()
+  await expect(page.locator('#cancel-type-select')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Giữ lại lịch hẹn' }).click()
+
+  // PATIENT /refunds: sees own refunds (#201..#204), does NOT see cross-owner #205, read-only detail
+  await navigate(page, '/refunds')
+  await expect(
+    page.getByRole('heading', { name: 'Hoàn tiền', level: 1 }),
+  ).toBeVisible()
+  await expect(page.getByText('Hoàn tiền #201')).toBeVisible()
+  await expect(page.getByText('Hoàn tiền #205')).toHaveCount(0)
+  await navigate(page, '/refunds/201')
+  await expect(
+    page.getByRole('button', { name: 'Duyệt hoàn tiền' }),
+  ).toHaveCount(0)
+  await navigate(page, '/refunds/205')
+  await expect(page.getByRole('alert')).toContainText(
+    'Không tìm thấy bản ghi tài chính tương ứng',
+  )
+
+  // PATIENT /bills: sees own bills (#401..#404), zero-value bill #403 settled PAID without fake receipt
+  await navigate(page, '/bills')
+  await expect(
+    page.getByRole('heading', { name: 'Hóa đơn nội bộ', level: 1 }),
+  ).toBeVisible()
+  await expect(page.getByText('BILL000402')).toBeVisible()
+  await expect(page.getByText('BILL000405')).toHaveCount(0)
+  await navigate(page, '/bills/403')
+  await expect(
+    page.getByText(/Hóa đơn nội bộ giá trị 0 ₫ đã hoàn tất thanh toán/),
+  ).toBeVisible()
+
+  // ==================== FE-FIN12: DOCTOR Denied All Financial Routes ====================
+  await establishMockSession(page, 'DOCTOR', '10')
+  await navigate(page, '/refunds')
+  await expect(page).toHaveURL(/\/forbidden$/)
+  await navigate(page, '/bills')
+  await expect(page).toHaveURL(/\/forbidden$/)
+  await navigate(page, '/reports')
+  await expect(
+    page.getByRole('tab', { name: 'Báo cáo tài chính' }),
+  ).toHaveCount(0)
+
+  // ==================== FE-FIN12, FE-FIN14–FE-FIN18: RECEPTIONIST Billing/Receipts & Refund Read-Only ====================
+  await establishMockSession(page, 'RECEPTIONIST', '20')
+  await navigate(page, '/refunds/201')
+  await expect(
+    page.getByRole('button', { name: 'Duyệt hoàn tiền' }),
+  ).toHaveCount(0)
+
+  // RECEPTIONIST issues DRAFT bill #401 -> ISSUED with 50k deposit allocated & 250k outstanding -> records CASH receipt
+  await navigate(page, '/bills/401')
+  await page.getByRole('button', { name: 'Phát hành hóa đơn nội bộ' }).click()
+  await page.getByRole('button', { name: 'Xác nhận phát hành' }).click()
+  await expect(page.getByText('250.000 ₫').first()).toBeVisible()
+  await page.locator('#receipt-amount').fill('250000')
+  await page
+    .getByRole('checkbox', { name: /Tôi xác nhận phòng khám đã thực nhận/ })
+    .check()
+  await page.getByRole('button', { name: 'Ghi nhận phiếu thu nội bộ' }).click()
+  await expect(page.getByText(/Đã ghi nhận phiếu thu nội bộ/)).toBeVisible()
+  await expect(
+    page.getByText('Đã thanh toán đủ', { exact: true }).first(),
+  ).toBeVisible()
+
+  // ==================== FE-FIN09–FE-FIN11, FE-FIN13, FE-FIN19–FE-FIN20: ADMIN Refunds, Reconciliation & Financial Report ====================
+  await establishMockSession(page, 'ADMIN', '1')
+
+  // ADMIN approves REQUESTED #201 -> APPROVED (explicitly NOT COMPLETED), then marks REVIEW, then records manual completion
+  await navigate(page, '/refunds/201')
+  await page.getByRole('button', { name: 'Duyệt hoàn tiền' }).click()
+  await page.getByRole('button', { name: 'Xác nhận duyệt' }).click()
+  await expect(
+    page.getByText('Đã duyệt, chờ chuyển tiền', { exact: true }).first(),
+  ).toBeVisible()
+
+  await page.getByRole('button', { name: 'Chuyển đối soát (REVIEW)' }).click()
+  await page.getByRole('button', { name: 'Xác nhận chuyển REVIEW' }).click()
+  await expect(
+    page.getByText('Cần đối soát hoàn tiền', { exact: true }).first(),
+  ).toBeVisible()
+
+  await page.getByRole('button', { name: 'Ghi nhận đã chuyển tiền' }).click()
+  await page.locator('#refund-transfer-ref').fill('SYNTH-MANUAL-REF-991')
+  await page
+    .getByRole('checkbox', {
+      name: /Tôi xác nhận giao dịch chuyển tiền hoàn trả đã được thực hiện/,
+    })
+    .check()
+  await page.getByRole('button', { name: 'Xác nhận đã hoàn tiền' }).click()
+  await expect(
+    page.getByText('Đã hoàn tiền', { exact: true }).first(),
+  ).toBeVisible()
+
+  // ADMIN Reconciliation Queue on /payments: authoritative GET /receipts/{id}/refund-eligibility, fail-closed on GET error, 409 stale eligibility reconfirm, and manual refund creation
+  await navigate(page, '/payments')
+  await expect(
+    page.getByRole('heading', {
+      name: /Hàng đợi đối soát thanh toán & biên nhận/,
+    }),
+  ).toBeVisible()
+
+  // Wait for reconciliation queue to load, then inject 500 on GET refund-eligibility -> fail-closed (no manual refund form)
+  const inspectBtn = page
+    .getByRole('button', { name: 'Kiểm tra & Hoàn tiền biên nhận' })
+    .first()
+  await expect(inspectBtn).toBeVisible()
+  await page.evaluate(() => {
+    window.__financeMockFault = 500
+  })
+  await inspectBtn.click()
+  await expect(
+    page.getByText(/Máy chủ tài chính đang gặp sự cố tạm thời/),
+  ).toBeVisible()
+  await expect(page.locator('#recon-refund-amount')).toHaveCount(0)
+  await page.evaluate(() => {
+    window.__financeMockFault = undefined
+  })
+  await page.getByRole('button', { name: 'Thử lại' }).click()
+  await expect(page.locator('#recon-refund-amount')).toBeVisible()
+  await expect(page.getByText('Số tiền đủ điều kiện hoàn:')).toBeVisible()
+  await expect(page.locator('#recon-refund-amount')).toHaveValue('100000')
+
+  // Simulate 409 stale eligibility (one-shot fault on POST; GET reload succeeds):
+  // does NOT auto-reduce amount, reloads eligibility & requires explicit reconfirmation
+  await page.locator('#recon-refund-amount').fill('40000')
+  await page.evaluate(() => {
+    window.__financeMockFaultOnce = 'REFUND_AMOUNT_EXCEEDED'
+  })
+  await page.getByRole('button', { name: 'Tạo yêu cầu hoàn tiền' }).click()
+  await expect(page.locator('#recon-refund-amount')).toHaveValue('40000')
+  await expect(
+    page.getByText(/Số tiền đủ điều kiện hoàn trên máy chủ đã cập nhật thành/),
+  ).toBeVisible()
+  await expect(
+    page.getByRole('button', { name: 'Tạo yêu cầu hoàn tiền' }),
+  ).toBeDisabled()
+  await page
+    .getByRole('checkbox', {
+      name: /Tôi đã kiểm tra lại số tiền đủ điều kiện hoàn mới/,
+    })
+    .check()
+  // Submit after explicit reconfirmation -> creates REQUESTED refund (never "Đã hoàn tiền")
+  await page.getByRole('button', { name: 'Tạo yêu cầu hoàn tiền' }).click()
+  await expect(
+    page.getByText(/Đã tạo yêu cầu hoàn tiền #\d+/).first(),
+  ).toBeVisible()
+  await expect(page.locator('#recon-refund-amount')).toHaveValue('60000')
+  await page.getByRole('button', { name: 'Đóng', exact: true }).click()
+
+  // Ambiguous receipt #307 (UNKNOWN_ORDER): reason is NOT auto-assigned; submit disabled until ADMIN chooses
+  await page
+    .getByRole('button', { name: 'Kiểm tra & Hoàn tiền biên nhận' })
+    .nth(2)
+    .click()
+  await expect(page.locator('#recon-refund-reason')).toHaveValue('')
+  await expect(
+    page.getByRole('button', { name: 'Tạo yêu cầu hoàn tiền' }),
+  ).toBeDisabled()
+  await page.getByRole('button', { name: 'Đóng', exact: true }).click()
+
+  // ADMIN Financial Report Tab on /reports (distinguishes period flows vs asOf balances & handles negative netCashFlowVnd)
+  await navigate(page, '/reports')
+  await page.getByRole('tab', { name: 'Báo cáo tài chính' }).click()
+  await expect(
+    page.getByRole('heading', { name: /Dòng tiền & Doanh thu trong kỳ/ }),
+  ).toBeVisible()
+  await expect(
+    page.getByRole('heading', { name: /Số dư hiện tại \(tính đến/ }),
+  ).toBeVisible()
+  await expect(page.getByText('Ròng: -50.000 ₫')).toBeVisible()
+
+  // ==================== FE-FIN22: Responsive 320px & Dark Mode ====================
+  await page.setViewportSize({ width: 320, height: 700 })
+  await page.evaluate(() => document.documentElement.classList.add('dark'))
+  const reportOverflow = await page.evaluate(
+    () => document.documentElement.scrollWidth - window.innerWidth,
+  )
+  expect(reportOverflow).toBeLessThanOrEqual(2)
+  await navigate(page, '/bills/402')
+  await page.getByText('BILL000402').first().waitFor({ state: 'visible' })
+  const billOverflow = await page.evaluate(
+    () => document.documentElement.scrollWidth - window.innerWidth,
+  )
+  expect(billOverflow).toBeLessThanOrEqual(2)
+
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.evaluate(() => document.documentElement.classList.remove('dark'))
+
+  // No sensitive financial data persisted in localStorage/sessionStorage
+  const storageKeys = await page.evaluate(() => ({
+    local: Object.keys(localStorage),
+    session: Object.keys(sessionStorage),
+  }))
+  expect(storageKeys.session).toEqual([])
+  expect(storageKeys.local.every((k) => k === 'clinic-theme')).toBe(true)
+
+  expect(pageErrors).toEqual([])
+  expect(consoleErrors).toEqual([])
+})

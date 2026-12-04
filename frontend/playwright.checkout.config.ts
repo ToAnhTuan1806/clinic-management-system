@@ -20,6 +20,8 @@ export default defineConfig({
       VITE_CHECKOUT_MOCK: 'true',
       VITE_PAYMENT_ENABLED: 'true',
       VITE_PAYMENT_MOCK: 'true',
+      VITE_FINANCE_ENABLED: 'true',
+      VITE_FINANCE_MOCK: 'true',
       VITE_D13_API_READY: 'false',
     },
   },

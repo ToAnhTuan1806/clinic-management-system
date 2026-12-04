@@ -13,6 +13,8 @@ import {
 import { useAuth } from '@/auth/context'
 import { appointmentStatusLabels } from '@/booking/model'
 import { EmptyState, LoadingState } from '@/components/page-states'
+import { AdminReconciliationQueue } from '@/components/payment/admin-reconciliation-queue'
+import { isFinanceEnabled } from '@/finance/model'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -405,6 +407,8 @@ function PaymentsWorkspace() {
           )}
         </div>
       ) : null}
+
+      {role === 'ADMIN' && isFinanceEnabled && <AdminReconciliationQueue />}
     </div>
   )
 }
