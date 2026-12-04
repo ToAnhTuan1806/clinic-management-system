@@ -298,7 +298,7 @@ describe('S4-04-B Checkout Contract, Feature Gate, Money, Countdown & Lifecycle'
     ).rejects.toThrow(/Session changed/)
   })
 
-  it('FE-CO16 enforces AWAITING_PAYMENT badge label and blocks confirm/check-in/no-show/reschedule', () => {
+  it('FE-CO16 enforces AWAITING_PAYMENT badge label, blocks confirm/check-in/no-show/reschedule, and aligns cancellation eligibility', () => {
     expect(appointmentStatusLabels.AWAITING_PAYMENT).toBe('Chờ thanh toán')
     const decoded = decodeAppointment({
       id: '1001',
@@ -316,9 +316,21 @@ describe('S4-04-B Checkout Contract, Feature Gate, Money, Countdown & Lifecycle'
     expect(canConfirmAppointment(app, 'RECEPTIONIST').allowed).toBe(false)
     expect(canCheckInAppointment(app, 'RECEPTIONIST').allowed).toBe(false)
     expect(canMarkNoShowAppointment(app, 'RECEPTIONIST').allowed).toBe(false)
-    expect(canChangeOrCancelAppointment(app, 'PATIENT').canChange).toBe(false)
-    expect(canChangeOrCancelAppointment(app, 'RECEPTIONIST').canChange).toBe(
-      false,
-    )
+    expect(canChangeOrCancelAppointment(app, 'PATIENT')).toMatchObject({
+      canChange: false,
+      canCancel: true,
+    })
+    expect(canChangeOrCancelAppointment(app, 'RECEPTIONIST')).toMatchObject({
+      canChange: false,
+      canCancel: true,
+    })
+    expect(canChangeOrCancelAppointment(app, 'DOCTOR')).toMatchObject({
+      canChange: false,
+      canCancel: false,
+    })
+    expect(canChangeOrCancelAppointment(app, 'ADMIN')).toMatchObject({
+      canChange: false,
+      canCancel: false,
+    })
   })
 })

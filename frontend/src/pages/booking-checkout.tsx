@@ -50,11 +50,20 @@ function BookingCheckoutWorkspace({
   const navState = location.state as {
     snapshot?: CheckoutSnapshot
     replayed?: boolean
+    displayedPriceVnd?: string
+    displayedDepositVnd?: string
   } | null
   const initialSnapshot =
     navState?.snapshot?.appointmentId === appointmentId
       ? navState.snapshot
       : null
+  const priceChangedSinceSelection = Boolean(
+    initialSnapshot &&
+    navState?.displayedPriceVnd &&
+    navState?.displayedDepositVnd &&
+    (navState.displayedPriceVnd !== initialSnapshot.priceVnd ||
+      navState.displayedDepositVnd !== initialSnapshot.depositVnd),
+  )
 
   const [snapshot, setSnapshot] = useState<CheckoutSnapshot | null>(
     initialSnapshot,
@@ -256,6 +265,30 @@ function BookingCheckoutWorkspace({
           <AlertDescription>{error}</AlertDescription>
         </Alert>
       )}
+
+      {/* INT-CO07: Explicit notice when authoritative checkout snapshot differs from previously displayed price */}
+      {priceChangedSinceSelection &&
+        navState?.displayedPriceVnd &&
+        navState?.displayedDepositVnd && (
+          <Alert variant="destructive" role="alert">
+            <AlertCircle className="size-4" aria-hidden="true" />
+            <AlertDescription>
+              Giá hoặc tiền đặt cọc đã thay đổi trên máy chủ so với lúc chọn
+              dịch vụ (Giá:{' '}
+              <strong className="tabular-nums">
+                {formatVndCurrency(navState.displayedPriceVnd)} →{' '}
+                {formatVndCurrency(snapshot.priceVnd)}
+              </strong>
+              , Đặt cọc:{' '}
+              <strong className="tabular-nums">
+                {formatVndCurrency(navState.displayedDepositVnd)} →{' '}
+                {formatVndCurrency(snapshot.depositVnd)}
+              </strong>
+              ). Hệ thống không tự xác nhận thanh toán; vui lòng kiểm tra lại
+              mức phí mới hoặc hủy phiên giữ chỗ nếu không đồng ý.
+            </AlertDescription>
+          </Alert>
+        )}
 
       {/* Zero-deposit PENDING confirmation (FE-CO09) */}
       {isZeroDepositPending && (

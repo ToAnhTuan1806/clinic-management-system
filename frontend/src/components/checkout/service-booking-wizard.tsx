@@ -383,7 +383,12 @@ function ServiceBookingWorkspace() {
         const result = await checkoutGateway.create(input)
         // Store snapshot in router memory state only (never localStorage/sessionStorage).
         void navigate(`/booking/checkout/${result.snapshot.appointmentId}`, {
-          state: { snapshot: result.snapshot, replayed: result.replayed },
+          state: {
+            snapshot: result.snapshot,
+            replayed: result.replayed,
+            displayedPriceVnd: selectedService.priceVnd,
+            displayedDepositVnd: selectedService.depositVnd,
+          },
         })
       } catch (error) {
         if (error instanceof CheckoutError) {

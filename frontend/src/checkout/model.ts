@@ -169,10 +169,16 @@ const checkoutMessages: Record<string, string> = {
   VERSION_CONFLICT:
     'Trạng thái lịch khám vừa thay đổi. Vui lòng tải lại để xem thông tin mới nhất.',
   DOCTOR_INACTIVE: 'Bác sĩ hiện đã ngừng hoạt động. Vui lòng chọn bác sĩ khác.',
+  SPECIALTY_INACTIVE:
+    'Chuyên khoa hiện đã ngừng hoạt động. Vui lòng chọn dịch vụ khác.',
+  USER_NOT_ACTIVE:
+    'Tài khoản bác sĩ hiện không còn hoạt động. Vui lòng chọn bác sĩ khác.',
   PATIENT_INACTIVE:
     'Hồ sơ bệnh nhân hiện đang ngừng hoạt động và không thể đặt lịch.',
   SCHEDULE_BLOCKED:
     'Ca làm việc của bác sĩ đã bị khóa hoặc thay đổi. Vui lòng chọn khung giờ khác.',
+  APPOINTMENT_CONFLICT:
+    'Lịch khám xung đột với dữ liệu hiện có. Bạn có thể thử lại với cùng yêu cầu.',
   API_NOT_CONFIGURED:
     'Chưa kết nối máy chủ đặt lịch (chế độ pending). Vui lòng quay lại sau.',
   INVALID_CHECKOUT_RESPONSE:

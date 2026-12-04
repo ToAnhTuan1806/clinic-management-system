@@ -143,6 +143,14 @@ jobs:
         id: google-tests
         if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.browser.outcome == 'success' }}
         run: npx --no-install playwright test -c playwright.google-auth.config.ts
+      - name: Discover checkout mock suite
+        id: checkout-list
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.browser.outcome == 'success' }}
+        run: npx --no-install playwright test -c playwright.checkout.config.ts --list
+      - name: Run checkout mock suite
+        id: checkout-tests
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.browser.outcome == 'success' }}
+        run: npx --no-install playwright test -c playwright.checkout.config.ts
       - name: Summarize mock suites
         if: ${{ always() }}
         run: |
@@ -154,6 +162,8 @@ jobs:
             echo '| Default execution | ${{ steps.default-tests.outcome }} |'
             echo '| Google discovery | ${{ steps.google-list.outcome }} |'
             echo '| Google execution | ${{ steps.google-tests.outcome }} |'
+            echo '| Checkout discovery | ${{ steps.checkout-list.outcome }} |'
+            echo '| Checkout execution | ${{ steps.checkout-tests.outcome }} |'
           } >> "$GITHUB_STEP_SUMMARY"
 
   security:
