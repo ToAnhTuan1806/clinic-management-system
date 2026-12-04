@@ -26,16 +26,9 @@ abstract class PaymentHttpTestSupport extends CheckoutHttpTestSupport {
     protected Transfer transfer(PaymentRepository.Order p,String reference,long amount) {
         return new Transfer(p.orderCode(),"mock-"+p.orderCode(),reference,amount,"VND",clock.instant());
     }
-    protected byte[] signed(Transfer t) {
-        Map<String,Object> data=new LinkedHashMap<>();
-        data.put("orderCode",t.orderCode());data.put("amount",t.amount());data.put("paymentLinkId",t.linkId());data.put("reference",t.reference());
-        data.put("currency",t.currency());data.put("code","00");data.put("description","Synthetic");data.put("accountNumber","00000000");data.put("desc","Synthetic");
-        data.put("transactionDateTime",DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm:ss").withZone(ZoneId.of("Asia/Ho_Chi_Minh")).format(t.at()));
-        return mapper.writeValueAsBytes(Map.of("data",data,"signature",new CryptoProviderImpl().createSignatureFromObj(data,MockPaymentProvider.FIXTURE_KEY),"success",false));
-    }
+    protected byte[] signed(Transfer t) {return TestPaymentDriver.signed(mapper,t);}
     protected void credit(PaymentRepository.Order p,String ref,long amount) {
-        Transfer t=transfer(p,ref,amount);((MockPaymentProvider)provider).fixtureTransfer(t);webhook.receiveVerified(signed(t));
-        worker.processEvent(payments.events(provider.name(),provider.channel(),clock.instant()).getFirst());
+        new TestPaymentDriver(payments,worker,provider,webhook,clock,mapper).credit(p,ref,amount);
     }
     @Test void checkoutOrderAndReplayAreAtomicAndStable() throws Exception {
         String a=create("pay-atomic");var p=payments.byAppointment(Long.parseLong(a)).orElseThrow();
@@ -51,7 +44,7 @@ abstract class PaymentHttpTestSupport extends CheckoutHttpTestSupport {
         assertThat(count("appointments")).isZero();assertThat(count("payment_orders")).isZero();assertThat(count("notifications")).isZero();assertThat(count("audit_logs")).isZero();
     }
     @Test void zeroAndHistoricalHoldsHaveNoPayment() throws Exception {
-        var r=request("pay-zero");r.put("medicalServiceId","9102");String a=data(send("POST","/api/v1/appointment-checkouts",r,Role.PATIENT),201).path("appointmentId").asText();
+        var r=request("pay-zero");r.put("medicalServiceId","9102");r.put("expectedDepositVnd","0");String a=data(send("POST","/api/v1/appointment-checkouts",r,Role.PATIENT),201).path("appointmentId").asText();
         error(send("GET","/api/v1/appointments/"+a+"/payment",null,Role.PATIENT),404,"RESOURCE_NOT_FOUND");assertThat(count("payment_orders")).isZero();
     }
     @Test void dtoHasExactlySeventeenFieldsAndHidesClosedQr() throws Exception {

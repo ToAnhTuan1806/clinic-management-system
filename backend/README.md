@@ -250,3 +250,87 @@ python database/qa/validate_s4_01b.py --task-id S4-06-A --cleanup
 The runner uses the approved dependency-429-only Gradle retry helper. Targeted suites:
 FinancialHttpTest, RefundPolicyTest, FinancialReportServiceTest, MySqlFinancialTest, MySqlMigrationTest.
 Live payOS / production acceptance and PAYFINAL01/PAYFINAL02 remain PENDING; S4-07 is out of scope.
+
+## S4-07-A — Price confirmation and private payment QA harness
+
+New checkouts require expectedPriceVnd/expectedDepositVnd strings matching catalog state after locks.
+409 CHECKOUT_PRICE_CHANGED requires catalog refresh and user confirmation of a new intent; unknown
+mutation outcomes retain the original key/payload. Historical replay/fingerprint and financial history
+are preserved. See [current contract](../docs/API_CONTRACT.md#s4-07-a--durable-checkout-price-confirmation).
+Before rollout, inventory existing SERVICE AWAITING_PAYMENT holds (IDs, created_at, snapshot amounts,
+hold_expires_at only); they are historical, not proof of S4-07 confirmation. Do not backfill or rewrite them.
+
+`MySqlBrowserAcceptanceHarnessTest` lives only in src/test, uses the isolated QA runner, a real loopback
+Spring Boot server, MySQL 8.4/Flyway V1–V18 and Backend MockPaymentProvider. `TestPaymentDriver` feeds the
+provider fixture and signed inbox, then invokes the actual verification/settlement worker. No SQL writes
+PAID, APPLIED receipts or COMPLETED refunds; no HTTP simulation/controller/backdoor is added. The default
+Python child exercises real authentication, checkout/payment, refund REVIEW/completion, cancellation,
+billing/manual collection, reports and clinical completion through HTTP. **This is a driver smoke, not
+Chromium/Frontend acceptance.** Existing signed payOS SDK/local HTTP stub tests are separate from live payOS.
+
+Run the default smoke from repository root:
+
+```powershell
+python -B database/qa/validate_s4_01b.py --task-id S4-07-A --mysql-only --test-class com.clinicmanagement.MySqlBrowserAcceptanceHarnessTest --cleanup
+```
+
+After Backend merge, Antigravity can supply its real Playwright child argv using
+`--mysql-only --browser-command-json '["node","/absolute/path/to/driver.mjs"]'` (POSIX shell).
+On Windows PowerShell, avoid native JSON quote mangling by calling the same runner function:
+
+```powershell
+@'
+import sys
+sys.path.insert(0, 'database/qa')
+from validate_s4_01b import main
+main(task_id='S4-07-A', mysql_only=True, cleanup=True,
+     browser_command=['node', r'F:\absolute\path\driver.mjs'])
+'@ | python -B -
+```
+
+The explicit browser argv selects only the harness class; invalid/empty argv, wrong test target or non-MySQL
+execution is rejected. It is executed directly, never interpolated into a shell. Child environment excludes
+DB/PAYOS/JWT credentials; stderr is discarded and private frames are never logged. Driver executable,
+Playwright package and Chromium must already be installed in the FE workspace. Child owns and cleans its
+Vite/browser processes. The harness also forcibly terminates its remaining child descendants on exit.
+
+**Private protocol v1** (newline-delimited UTF-8 JSON over process stdin/stdout, one command at a time):
+
+1. JVM writes one bootstrap frame to child's stdin: `protocol:1`, `baseUrl` (loopback origin, no /api/v1),
+   `serverNow` UTC, `accounts` keyed ADMIN/RECEPTIONIST/DOCTOR/PATIENT with synthetic email/password,
+   `slots` array of `{scheduleId,startAt}`, medicalServiceId, zeroDepositServiceId, patientId, doctorId.
+   Services start at price "300000", deposits "50000" / "0", duration 30 minutes. No JWT is in this frame.
+2. Child reads bootstrap privately, starts real FE at **http://localhost:5173** (the test CORS origin), sets
+   VITE_API_BASE_URL=baseUrl, VITE_CHECKOUT_ENABLED/VITE_PAYMENT_ENABLED/VITE_FINANCE_ENABLED=true,
+   VITE_AUTH_MOCK/VITE_CHECKOUT_MOCK/VITE_PAYMENT_MOCK/VITE_FINANCE_MOCK=false. Authenticate normally;
+   keep JWTs in memory. Do not log credentials/auth bodies, record storage, traces, screenshots or videos
+   containing authentication data. Do not use page.route or FE gateway mocks for final acceptance.
+3. Child writes command frames to stdout; stdout is **protocol only**. JVM replies on stdin with
+   `{id:<same>,ok:true,data:<result>}`. Use distinct string IDs. No concurrent outstanding commands.
+
+| op | Required command fields besides id/op | Result / semantics |
+| --- | --- | --- |
+| prepare | appointmentId string | Drives PaymentWorker to create/recover MOCK link. Call after checkout before UI QR polling or clock expiry |
+| transfer | appointmentId, amountVnd positive canonical BIGINT string, reference matching synthetic-[A-Za-z0-9_-]{1,100} | Adds provider fixture and processes its signed event through real verification; duplicate-safe |
+| await | appointmentId, paymentStatus=PENDING\|PAID, appointmentStatus | Waits up to 5 seconds for authoritative state |
+| advance | seconds integer 0–604800 | Advances the test Clock only, expires due holds via HoldExpirationService, returns serverNow; re-login after JWT expiration |
+| gate | enabled boolean | Toggles creation gate only, for mismatch/lifecycle acceptance |
+
+prepare/transfer/await results contain paymentId, paymentStatus, appointmentStatus, receiptIds[],
+appliedCount and reviewCount, all from authoritative persisted state. Every read/write of financial domain
+data outside these fixture controls must use the actual HTTP API. For late payment: checkout → prepare →
+advance beyond hold → transfer; fixture links cannot be fabricated after an expired NEW order.
+Parent allows 240 seconds total, at most 1000 commands, max 16 KiB per command. Child exits zero only after
+all browser assertions pass; nonzero exit, malformed frame, command failure or timeout fails the JUnit test.
+On success close stdout and exit; never print a human-readable summary to stdout. All accounts/data are
+synthetic and task-owned MySQL resources are removed by --cleanup. No real merchant or bank is contacted.
+
+Financial concurrency/gate regression remains in MySqlPaymentTest/MySqlFinancialTest; price races in
+MySqlPriceConfirmationTest. Full development Backend quality gate:
+
+```powershell
+python -B database/qa/validate_s4_01b.py --task-id S4-07-A --cleanup
+```
+
+Real Chromium/FE final acceptance remains PENDING until the FE driver actually executes and supplies
+evidence. Live payOS and production remain PENDING. No S4-08/Sprint 5 deployment is performed here.

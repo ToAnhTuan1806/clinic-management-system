@@ -35,10 +35,10 @@ abstract class CheckoutHttpTestSupport extends CheckoutHttpFixture {
         var replay=data(send("POST","/api/v1/appointment-checkouts",request("co-positive"),Role.PATIENT),200);
         assertThat(replay.path("priceVnd").asText()).isEqualTo("300000");assertThat(replay.path("serviceName").asText()).isEqualTo(d.path("serviceName").asText());
         assertThat(count("appointments")).isOne();assertThat(count("audit_logs")).isOne();assertThat(count("notifications")).isEqualTo(2);
-        var changed=request("co-positive");changed.put("medicalServiceId","9102");error(send("POST","/api/v1/appointment-checkouts",changed,Role.PATIENT),409,"IDEMPOTENCY_CONFLICT");
+        var changed=request("co-positive");changed.put("medicalServiceId","9102");changed.put("expectedDepositVnd","0");error(send("POST","/api/v1/appointment-checkouts",changed,Role.PATIENT),409,"IDEMPOTENCY_CONFLICT");
     }
     @Test void zeroDepositIsPendingWithoutHold() throws Exception {
-        var r=request("co-zero");r.put("medicalServiceId","9102");var d=data(send("POST","/api/v1/appointment-checkouts",r,Role.PATIENT),201);
+        var r=request("co-zero");r.put("medicalServiceId","9102");r.put("expectedDepositVnd","0");var d=data(send("POST","/api/v1/appointment-checkouts",r,Role.PATIENT),201);
         assertThat(d.path("status").asText()).isEqualTo("PENDING");assertThat(d.path("holdExpiresAt").isNull()).isTrue();
         data(send("POST","/api/v1/appointments/"+d.path("appointmentId").asText()+"/confirmation",Map.of("expectedVersion",0),Role.RECEPTIONIST),200);
     }
@@ -97,7 +97,7 @@ abstract class CheckoutHttpTestSupport extends CheckoutHttpFixture {
     @Test void sixtyMinuteServiceAndBigintSnapshotRemainExact() throws Exception {
         jdbc.update("UPDATE medical_services SET price_vnd=9223372036854775807,deposit_vnd=9223372036854775807,slot_minutes=60 WHERE id=9101");
         jdbc.update("UPDATE doctor_schedules SET slot_minutes=60 WHERE id=9101");
-        var d=data(send("POST","/api/v1/appointment-checkouts",request("co-bigint"),Role.PATIENT),201);
+        var quote=request("co-bigint");quote.put("expectedPriceVnd","9223372036854775807");quote.put("expectedDepositVnd","9223372036854775807");var d=data(send("POST","/api/v1/appointment-checkouts",quote,Role.PATIENT),201);
         assertThat(d.path("priceVnd").asText()).isEqualTo("9223372036854775807");assertThat(d.path("depositVnd").asText()).isEqualTo("9223372036854775807");
         assertThat(Instant.parse(d.path("endAt").asText())).isEqualTo(start.plusSeconds(3600));
     }

@@ -69,8 +69,8 @@ class MySqlCheckoutTest extends CheckoutHttpTestSupport {
         Callable<Object> price=() -> send("PATCH","/api/v1/medical-services/9101",Map.of("priceVnd","400000","expectedVersion",0),Role.ADMIN);
         var r=priceFirst?ordered(specialties,9101L,price,checkout):ordered(specialties,9101L,checkout,price);
         data(http(r.get(priceFirst?0:1)),200);
-        assertThat(data(http(r.get(priceFirst?1:0)),201).path("priceVnd").asText()).isEqualTo(priceFirst?"400000":"300000");
-        assertThat(jdbc.queryForObject("SELECT price_snapshot_vnd FROM appointments",Long.class)).isEqualTo(priceFirst?400000:300000);
+        if(priceFirst) {error(http(r.get(1)),409,"CHECKOUT_PRICE_CHANGED");assertThat(count("appointments")).isZero();assertThat(count("payment_orders")).isZero();}
+        else {assertThat(data(http(r.get(0)),201).path("priceVnd").asText()).isEqualTo("300000");assertThat(jdbc.queryForObject("SELECT price_snapshot_vnd FROM appointments",Long.class)).isEqualTo(300000);}
     }
     @ParameterizedTest @ValueSource(booleans={true,false})
     void checkoutAndDoctorDeactivationBothOrders(boolean checkoutFirst) throws Exception {

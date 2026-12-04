@@ -123,6 +123,23 @@ class RunnerTest(unittest.TestCase):
                 runner.main(test_classes=classes)
             command.assert_not_called()
 
+    def test_browser_command_requires_isolated_target_and_explicit_argv(self):
+        command = ['node', 'synthetic-driver.mjs']
+        calls, evidence, error = self.exercise(mysql_only=True, cleanup=True, browser_command=command)
+        self.assertIsNone(error)
+        gradle = next(args for args in calls if any(str(arg).endswith('gradle_retry.py') for arg in args))
+        self.assertEqual(gradle[-2:], ['--tests', 'com.clinicmanagement.MySqlBrowserAcceptanceHarnessTest'])
+        self.assertTrue(evidence['container_removed'] and evidence['volume_removed'])
+        for options in ({'browser_command': command}, {'mysql_only': True, 'browser_command': 'node driver'},
+                        {'mysql_only': True, 'browser_command': [1]},
+                        {'mysql_only': True, 'browser_command': []},
+                        {'mysql_only': True, 'browser_command': {}},
+                        {'mysql_only': True, 'browser_command': command, 'test_classes': ['OtherTest']}):
+            with self.subTest(options=options), patch.object(runner.subprocess, 'run') as process:
+                with self.assertRaises(ValueError):
+                    runner.main(**options)
+                process.assert_not_called()
+
     def test_quality_failures_are_nonzero_and_still_cleanup(self):
         for failure in ('test', 'reports', 'hashes', 'cleanup', 'test-and-cleanup', 'interrupt'):
             with self.subTest(failure=failure):

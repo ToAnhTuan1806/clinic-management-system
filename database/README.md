@@ -293,3 +293,32 @@ fabricated financial rows. MySqlFinancialTest uses latch-driven lock races and a
 report snapshot test. H2 fixture mirrors V18 constraints; real MySQL remains the concurrency/schema gate.
 Only this run's labeled container/volume are cleaned up. No production DB or actual bank transfer.
 Live payOS / Production Acceptance and S4-07 gates remain PENDING.
+
+## S4-07-A — Final Backend QA
+
+No migration changes or V19. Run `python -B database/qa/validate_s4_01b.py --task-id S4-07-A --cleanup`
+for full H2, MySQL, fresh V1–V18/checkpoints/Hibernate and build using the existing dependency-429-only
+retry helper. Existing five CI jobs remain intact; the full mysqlTest discovers new price races, private
+process driver smoke and bounded ledger assessment. See [harness protocol and execution](../backend/README.md#s4-07-a--price-confirmation-and-private-payment-qa-harness).
+
+Price races use catalog locks/latches, not random sleeps. Original booking fingerprints, snapshots and
+provider receipt identities are preserved; missing quote fields are accepted only for existing replay.
+Inventory historical active SERVICE holds before rollout without inventing price confirmation history.
+
+`MySqlLedgerReadinessTest` measures 50/200 synthetic completed SERVICE history records with actual HTTP
+bills/issuance and 25/100 CASH receipts/allocations; clinical history is explicitly a fixture, not browser
+workflow evidence. No PAID/APPLIED receipt/COMPLETED refund is written directly in SQL. Measurements go
+to ignored `backend/build/s407-ledger-readiness.json`: MySQL Questions delta includes authentication,
+transaction control and possible QA background traffic; latency is wall time, heap is sampled JVM used
+memory (not retained/peak memory). Initial targeted environment: MySQL 8.4.13, Windows 11, Java 21.0.10,
+512 MiB test heap. Bill list page sizes 5 and 20 both required 69 statements at 50 bills and 219 at 200;
+observed list latency 77–209 ms, report 31–45 ms / 23 statements. Report reads all ledger rows with a
+bounded date series; bill/refund lists load all matching rows before paging, and bill DTO allocation
+queries grow with all bills rather than returned page size. Memory therefore grows with ledger size;
+GC makes these samples unsuitable for a linear memory/capacity claim.
+
+No disruption was observed for this bounded dataset. This does **not** establish production capacity or
+safety for larger staging ledgers: O(N) reads and N+1 bill aggregation remain a known limit. Keep demo data
+within the tested scale; measure larger datasets and move filtering/paging/aggregation into bounded SQL
+before a larger rollout. No reporting architecture rewrite is included without evidence requiring it.
+Real browser full-stack, live payOS and production acceptance remain PENDING.
