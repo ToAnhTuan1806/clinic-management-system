@@ -1,12 +1,11 @@
-# API Contract — ClinicOS (FR-01–FR-14, FIX-01–FIX-06)
+# API Contract — ClinicOS (FR-01–FR-14, FIX-01–FIX-07D)
 
-Đồng bộ FIX-07A theo source tại `71b31d9b71bd3242a9aa7a09cdefd369ac6baa79`.
+Đồng bộ FIX-07C/D theo source tích hợp (`0a2f01f644470605ae21350266643a21d7bd8d6f`).
 `IMPLEMENTED` là có source; `VERIFIED` phải gắn với lần kiểm thử và môi trường cụ thể;
 `PROPOSED`/`PLANNED` chưa sử dụng được. Production vẫn **PENDING PRODUCTION VERIFICATION**.
 Phạm vi chức năng: [FR-01–FR-14](requirements/FEATURE_SCOPE.md).
-IMPLEMENTED không có nghĩa mọi acceptance criteria đã hoàn tất. Known gaps: FR-03 chưa kiểm tra
-lịch hẹn tương lai khi vô hiệu hóa bác sĩ; FR-05 chưa cảnh báo hồ sơ có khả năng trùng.
-Hai nghiệp vụ này vẫn cần reviewer quyết định, không được coi là đã triển khai hoặc tự bỏ yêu cầu.
+IMPLEMENTED không tự suy diễn mọi acceptance criterion ngoài phạm vi kiểm thử đã hoàn tất.
+Trạng thái FIX-07C/D hiện tại: **FR-03 (FIX-07C Backend PASS; Frontend `PENDING INTEGRATION`)** kiểm tra lịch hẹn cần xử lý khi vô hiệu hóa bác sĩ (`409 DOCTOR_HAS_ACTIVE_APPOINTMENTS`), và **FR-05 (FIX-07D Backend & Frontend PASS)** cảnh báo advisory trùng bệnh nhân (`409 POSSIBLE_DUPLICATE_PATIENT`, optional `acknowledgeDuplicate`).
 
 ## 1. Quy ước chung
 
@@ -359,6 +358,7 @@ Nhận một phần specialtyId/doctorCode/licenseNumber/biography/isActive.
 `userId` là liên kết bất biến trong D03; request đổi userId/fullName/role/status bị 400 do field thừa.
 Chuyển specialty hoặc bật lại doctor yêu cầu specialty active và user ACTIVE/DOCTOR.
 Có thể deactivate profile khi user đã bị khóa để đưa dữ liệu về trạng thái ngừng hoạt động.
+**Bảo vệ vô hiệu hóa bác sĩ (FIX-07C):** Khi chuyển bác sĩ đang hoạt động sang `isActive=false`, Backend chạy ở mức cô lập `READ_COMMITTED`, giữ khóa theo thứ tự `specialty` (ID tăng dần) → `user` → `doctor` (tương thích với `AppointmentService` khóa `patient` → `doctor.user` → `doctor`), và từ chối bằng **409 DOCTOR_HAS_ACTIVE_APPOINTMENTS** nếu bác sĩ còn bất kỳ lịch hẹn nào ở trạng thái `CHECKED_IN`/`IN_PROGRESS`, hoặc `PENDING`/`CONFIRMED` có `endAt > now`.
 Thay biography/code trong cùng specialty không tạo liên kết mới; không tự đổi tài khoản user.
 
 PATCH không phải JSON Merge Patch: field bỏ qua hoặc NULL giữ nguyên; chuỗi rỗng cho
@@ -395,6 +395,7 @@ Không có resource hoặc FK hợp lệ nhưng không tồn tại trả 404. Re
 | 409 | DOCTOR_CODE_EXISTS / LICENSE_NUMBER_EXISTS | Trùng code/license |
 | 409 | USER_ALREADY_LINKED / USER_NOT_ELIGIBLE | User đã có profile hoặc sai role/status |
 | 409 | SPECIALTY_INACTIVE / SPECIALTY_HAS_ACTIVE_DOCTORS | Vi phạm policy active |
+| 409 | DOCTOR_HAS_ACTIVE_APPOINTMENTS | Bác sĩ đang có lịch hẹn `CHECKED_IN`/`IN_PROGRESS` hoặc `PENDING`/`CONFIRMED` có `endAt > now` cần xử lý trước khi vô hiệu hóa (FIX-07C) |
 | 409 | SPECIALTY_CONFLICT / DOCTOR_CONFLICT | DB constraint phát hiện xung đột, kể cả request đồng thời |
 | 409 | DOCTOR_CONCURRENT_UPDATE | Doctor đổi liên kết trong lúc xử lý; reload và thử lại |
 
@@ -566,6 +567,7 @@ Tạo hồ sơ bệnh nhân hành chính:
   - User phải có status `ACTIVE` (409 `USER_NOT_ACTIVE`).
   - User chưa được liên kết với bất kỳ hồ sơ patient nào khác (409 `USER_ALREADY_LINKED`).
   - Không tự động liên kết tài khoản theo email hoặc số điện thoại.
+- `acknowledgeDuplicate` *(tùy chọn, mặc định `false` — FIX-07D)*: Cảnh báo advisory khi hồ sơ khác (gồm cả `isActive=true` và `isActive=false`) trùng đồng thời họ tên (trim, collapse whitespace, Unicode NFC, case-insensitive, giữ dấu tiếng Việt), ngày sinh (`LocalDate`) và số điện thoại (loại khoảng trắng và dấu phân cách thông thường, không tự suy diễn mã quốc gia). Thiếu `dateOfBirth` hoặc `phone` (hoặc chỉ có dấu phân cách) không kết luận trùng. Nếu phát hiện trùng và `acknowledgeDuplicate != true`, trả **409 POSSIBLE_DUPLICATE_PATIENT** không chứa PII hồ sơ khác và không ghi dữ liệu. Đặt `acknowledgeDuplicate=true` cho phép lưu khi hợp lệ, **không** bypass RBAC/hard conflicts (`PATIENT_CODE_EXISTS`, `USER_*`), không lưu vào entity và không làm thay đổi dữ liệu gốc. Đây là advisory warning (không phải race-proof uniqueness constraint); truy vấn lọc candidate theo `dateOfBirth` với keyset batch scan (backlog đề xuất index `(date_of_birth, id)` cho migration tương lai).
 
 **GET /api/v1/patients/{id} — 200**
 - ADMIN/RECEPTIONIST: Xem chi tiết bất kỳ bệnh nhân nào.
@@ -573,8 +575,9 @@ Tạo hồ sơ bệnh nhân hành chính:
 - DOCTOR: 403 `ACCESS_DENIED`.
 
 **PATCH /api/v1/patients/{id} — ADMIN/RECEPTIONIST, 200**
-- Cập nhật một phần: `patientCode`, `fullName`, `dateOfBirth`, `sex`, `phone`, `address`, `isActive`, `userId`.
-- Payload rỗng (không có trường nào) trả 400 `VALIDATION_FAILED`.
+- Cập nhật một phần: `patientCode`, `fullName`, `dateOfBirth`, `sex`, `phone`, `address`, `isActive`, `userId`, kèm tùy chọn `acknowledgeDuplicate` (mặc định `false` — FIX-07D).
+- Payload rỗng hoặc chỉ chứa `acknowledgeDuplicate` (không có trường cập nhật nào) trả 400 `VALIDATION_FAILED`.
+- Duplicate warning trên PATCH (FIX-07D): kiểm tra trên **effective values** (hợp nhất dữ liệu hiện tại và request), tự loại trừ chính hồ sơ (`id`) và chỉ kiểm tra khi bộ nhận dạng `(fullName, dateOfBirth, phone)` sau chuẩn hóa thực sự thay đổi; cập nhật `isActive` hay trường không liên quan không bị chặn. Khi trả `409 POSSIBLE_DUPLICATE_PATIENT`, không phát sinh partial mutation (kiểm tra trước khi mutate entity).
 - Field bỏ qua hoặc `null` giữ nguyên. `phone`/`address` chỉ chứa khoảng trắng hoặc chuỗi rỗng
   cũng được chuẩn hóa như không cập nhật; D04 chưa hỗ trợ xóa các giá trị này qua PATCH patient.
   Nếu mọi field đều được chuẩn hóa thành không cập nhật, trả 400 `VALIDATION_FAILED`.
@@ -604,6 +607,7 @@ Tạo hồ sơ bệnh nhân hành chính:
 | 409 | USER_ALREADY_LINKED | Tài khoản đã liên kết với một hồ sơ bệnh nhân khác |
 | 409 | USER_NOT_ELIGIBLE | Tài khoản liên kết không có role PATIENT |
 | 409 | USER_NOT_ACTIVE | Tài khoản liên kết đang bị khóa (DISABLED) |
+| 409 | POSSIBLE_DUPLICATE_PATIENT | Cảnh báo advisory trùng đồng thời họ tên + ngày sinh + SĐT sau chuẩn hóa với hồ sơ khác (FIX-07D; không chứa PII) |
 | 409 | PATIENT_CONFLICT | Xung đột dữ liệu / ràng buộc cơ sở dữ liệu đồng thời |
 
 ### 3.4 Doctor Work Schedules & Schedule Slots (CL-D06-BE — IMPLEMENTED D06)
@@ -1680,13 +1684,11 @@ bác sĩ, thời điểm kết thúc (tự động tính theo `slotMinutes`) và
 
 ## 8. Evidence và giới hạn bàn giao
 
-Source baseline FIX-07A: `71b31d9b71bd3242a9aa7a09cdefd369ac6baa79`, FIX-01–FIX-06 qua PR #59–#64.
-FIX-05 là Trusted Proxy/Nginx/Rate Limiting/Bucket Capacity; FIX-06 là MySQL/Playwright CI.
-Theo báo cáo Final Integration được bàn giao, không chạy lại trong task documentation:
-local Unit/H2 434, MySQL 269, Vitest 364, default Playwright 10, Google mock Playwright 20,
-Python harness 5: **1.102 lượt PASS**. Count theo lần chạy, không bất biến.
-GitHub-hosted CI được báo cáo 5/5 jobs SUCCESS; **remote Unit/H2 count chưa xuất ra log**,
-không thay bằng count local. Manual browser MG01–MG13 được báo cáo PASS với giới hạn MG12;
+Source baseline tích hợp **FIX-07C (Backend) + FIX-07D (Backend & Frontend)** (`0a2f01f644470605ae21350266643a21d7bd8d6f`, gồm FIX-01–FIX-06 qua PR #59–#64, FIX-07A/B qua PR #65–#66, FIX-07C Backend qua PR #67 và FIX-07D). **FIX-07C Frontend hiện ở trạng thái `PENDING INTEGRATION`** (chờ merge bổ sung 4 file Frontend).
+FIX-05 = Trusted Proxy/Nginx/Rate Limiting/Bucket Capacity; FIX-06 = MySQL/Playwright CI; FIX-07C = Doctor Deactivation Protection; FIX-07D = Patient Duplicate Warning.
+Kết quả tích hợp thực thi thực tế trên MySQL **8.4.13** cô lập:
+local Unit/H2 **464**, MySQL **318** (gồm `MySqlAppointmentConcurrencyTest` 13, `MySqlDoctorDeactivationTest` 44, `MySqlPatientIntegrationTest` 63), Backend build **PASS**, Vitest **367**, default Playwright **11**, Google mock Playwright **20**, Frontend lint/format/build **PASS** (0 fail, 0 skipped; counts theo lần chạy, không bất biến).
+Remote CI (`ClinicOS — Continuous Integration`) xác minh sau khi push; không thay remote count bằng local count. Manual browser MG01–MG13 được báo cáo PASS với giới hạn MG12;
 isolated Docker Nginx/Spring/MySQL 4-tier E2E được báo cáo PASS. Không suy ra production PASS.
 
 PENDING PRODUCTION VERIFICATION / bàn giao FIX-08 hoặc release gate: production bind/firewall;

@@ -202,19 +202,19 @@ python -B -m unittest discover -s database/qa -p test_validate_s4_01b.py -v
 ## 9. CI và evidence policy — FIX-06
 
 FIX-06 là MySQL/Playwright CI; Trusted Proxy/Nginx/Rate Limiting/Bucket Capacity thuộc FIX-05.
-Các quality gates không chứng nhận hoàn tất mọi acceptance criteria. Known gaps FR-03/FR-05
-vẫn giữ theo [FEATURE_SCOPE](../docs/requirements/FEATURE_SCOPE.md).
+Các quality gates không chứng nhận hoàn tất mọi acceptance criteria. Trạng thái FR-03 (FIX-07C Backend PASS,
+Frontend `PENDING INTEGRATION`) và FR-05 (FIX-07D Backend & Frontend PASS) theo [FEATURE_SCOPE](../docs/requirements/FEATURE_SCOPE.md).
 
-[.github/workflows/ci.yml](../.github/workflows/ci.yml): Sprint 1 CI, ubuntu-latest;
+[.github/workflows/ci.yml](../.github/workflows/ci.yml): `ClinicOS — Continuous Integration`, ubuntu-latest;
 push dev/main/feature/**, pull_request target dev/main. Concurrency cancel-in-progress=true.
 
-| Job                                           | Required commands/gates trong workflow                                                  |
-| --------------------------------------------- | --------------------------------------------------------------------------------------- |
-| Backend Java 21 / unit and H2                 | Temurin 21, Gradle test và build                                                        |
-| MySQL 8.4 / integration and migrations        | Pull image, Python harness, --mysql-only --cleanup, always owner-label cleanup fallback |
-| Frontend Node 26.13.1                         | npm ci, lint, test (Vitest), build, format:check, npm audit --audit-level=moderate      |
-| Playwright Chromium / default and Google mock | Locked Chromium install, discovery và execution cả default và Google config             |
-| Security Scans (Secrets & Dependencies)       | Gitleaks 8.30.1 git scan --redact; Trivy fs HIGH/CRITICAL exit-code 1                   |
+| Job (ID)                                                      | Required commands/gates trong workflow                                                  |
+| ------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| Backend — Unit & Integration Tests (`backend`)                | Temurin 21, Gradle test và build                                                        |
+| Database — MySQL & Flyway Validation (`mysql-integration`)    | Pull image, Python harness, --mysql-only --cleanup, always owner-label cleanup fallback |
+| Frontend — Quality & Build (`frontend`)                       | npm ci, lint, test (Vitest), build, format:check, npm audit --audit-level=moderate      |
+| E2E — Playwright Tests (`playwright`)                         | Locked Chromium install, discovery và execution cả default và Google config             |
+| Security — Secrets & Dependency Scanning (`security`)         | Gitleaks 8.30.1 git scan --redact; Trivy fs HIGH/CRITICAL exit-code 1                   |
 
 Không continue-on-error cho các gates này; điều kiện !cancelled/install success bảo vệ bước phụ thuộc,
 không phải chứng minh bước đã chạy. Default/Google mock không phải Google OAuth thật. Không khẳng định

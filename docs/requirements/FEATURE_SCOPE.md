@@ -1,6 +1,6 @@
 # Phạm vi chức năng — Clinic Management System
 
-Baseline FIX-07A: `71b31d9b71bd3242a9aa7a09cdefd369ac6baa79` (FIX-01–FIX-06, PR #59–#64).
+Baseline tích hợp FIX-07C (Backend) / FIX-07D (Backend & Frontend): `0a2f01f644470605ae21350266643a21d7bd8d6f` (FIX-01–FIX-06, PR #59–#64; FIX-07A/B, PR #65–#66; FIX-07C Backend, PR #67; FIX-07D; FIX-07C Frontend `PENDING INTEGRATION`).
 Một phòng khám, không đa chi nhánh. **FR-01–FR-14 IMPLEMENTED** trong phạm vi chi tiết dưới đây;
 không có nghĩa mọi chức năng con dự kiến đã được triển khai. VERIFIED cần evidence theo môi trường;
 production **PENDING PRODUCTION VERIFICATION**. API/source quyết định hành vi hiện tại.
@@ -60,8 +60,7 @@ History Rewrite đã hủy; không thay author/committer metadata hoặc lịch 
 - **Ưu tiên:** P0.
 - **Hành vi / nghiệm thu hiện hành:** bác sĩ phải gắn chuyên khoa hợp lệ; bác sĩ ngừng hoạt động không nhận lịch mới;
   thao tác vô hiệu hóa không xóa lịch sử khám.
-  **Known gap FR-03 — cần reviewer quyết định:** yêu cầu cũ đòi kiểm tra lịch tương lai trước vô hiệu hóa;
-  DoctorService.patch hiện chưa kiểm tra appointments. Không coi policy đó đã implemented, không tự bỏ yêu cầu.
+  **Đã triển khai bảo vệ vô hiệu hóa tại Backend (FIX-07C Backend PASS; Frontend `PENDING INTEGRATION`):** `DoctorService.patch` (`READ_COMMITTED`, lock order `specialty → user → doctor`, tương thích `patient → user → doctor` tại `AppointmentService`) từ chối vô hiệu hóa (`409 DOCTOR_HAS_ACTIVE_APPOINTMENTS`) khi bác sĩ còn lịch hẹn `CHECKED_IN`/`IN_PROGRESS` hoặc `PENDING`/`CONFIRMED` có `endAt > now`. Phần Frontend xử lý lỗi vô hiệu hóa FIX-07C chờ merge bổ sung.
 
 ## FR-04 — Chuyên khoa
 
@@ -80,8 +79,7 @@ History Rewrite đã hủy; không thay author/committer metadata hoặc lịch 
   ADMIN quản lý thông tin hành chính và trạng thái.
 - **Chức năng con:** tạo hồ sơ tại quầy; liên kết tài khoản PATIENT khi có;
   tìm kiếm theo mã/tên/điện thoại có phân trang; cập nhật thông tin cơ bản.
-  **Known gap FR-05:** cảnh báo hồ sơ có khả năng trùng theo tên/điện thoại/ngày sinh chưa có thuật toán;
-  chỉ unique patientCode/user link. Giữ yêu cầu chờ reviewer quyết định, không coi toàn bộ acceptance criteria đã hoàn tất.
+  **Đã triển khai cảnh báo trùng advisory (FIX-07D):** cảnh báo `409 POSSIBLE_DUPLICATE_PATIENT` (không tiết lộ PII) khi tạo hoặc cập nhật thông tin nhận dạng trùng đồng thời họ tên (trim/collapse whitespace/Unicode NFC/case-insensitive, giữ dấu tiếng Việt), ngày sinh (`LocalDate`) và SĐT (loại khoảng trắng/dấu phân cách thông thường, không suy diễn mã quốc gia) với hồ sơ khác (cả active/inactive); hỗ trợ xác nhận `acknowledgeDuplicate=true` không bypass hard conflicts/RBAC; PATCH chỉ kiểm tra khi bộ nhận dạng effective thay đổi và không gây partial mutation. Đây là advisory warning (không phải race-proof uniqueness constraint); đề xuất backlog thêm index `(date_of_birth, id)` ở migration tương lai.
 - **Ưu tiên:** P0.
 - **Hành vi / nghiệm thu hiện hành:** mã bệnh nhân duy nhất; ngày sinh hợp lệ; số điện thoại không bị coi là
   định danh duy nhất vì người thân có thể dùng chung; không trả danh sách toàn bộ bệnh nhân cho PATIENT.
@@ -222,14 +220,12 @@ Correction hồ sơ hoàn tất, retention audit, CSV/export, email/SMS/push và
 [DATABASE_DESIGN V14](../database/DATABASE_DESIGN.md), payload/quyền/error/pagination là
 [API_CONTRACT](../API_CONTRACT.md). Không dùng các câu hỏi cũ về JWT/slot/status làm blocker hiện tại.
 
-Theo báo cáo Final Integration được bàn giao: local Unit/H2 434, MySQL 269, Vitest 364,
-default Playwright 10, Google mock 20, Python harness 5 PASS (1.102 lượt, count theo lần chạy).
-GitHub-hosted CI báo cáo 5/5 jobs SUCCESS; remote Unit/H2 count chưa xuất logs,
-không thay bằng local count. Manual MG01–MG13 báo cáo PASS có giới hạn MG12;
-isolated Docker 4-tier E2E báo cáo PASS; FIX-07A không chạy lại hoặc xác minh production.
-CI hiện có 5 jobs Backend/MySQL/Frontend/Playwright/Security, chi tiết ở
-[database README](../../database/README.md); không suy ra branch protection đã bật.
-FIX-05 = Trusted Proxy/Nginx/Rate Limiting/Bucket Capacity; FIX-06 = MySQL/Playwright CI.
+Kết quả tích hợp **FIX-07C (Backend) + FIX-07D (Backend & Frontend)** thực thi trên MySQL **8.4.13** cô lập: local Unit/H2 **464**, MySQL **318**,
+Backend build **PASS**, Vitest **367**, default Playwright **11**, Google mock Playwright **20**,
+Frontend lint/format/build **PASS** (0 fail, 0 skipped; counts theo lần chạy). **FIX-07C Frontend đang `PENDING INTEGRATION`** (chờ merge bổ sung 4 file Frontend).
+Remote CI (`ClinicOS — Continuous Integration`, 5 jobs: Backend — Unit & Integration Tests, Database — MySQL & Flyway Validation, Frontend — Quality & Build, E2E — Playwright Tests, Security — Secrets & Dependency Scanning) xác minh sau khi push; không thay remote count bằng local count và không suy ra branch protection đã bật.
+Manual MG01–MG13 báo cáo PASS có giới hạn MG12; isolated Docker 4-tier E2E báo cáo PASS, không chứng nhận production.
+FIX-05 = Trusted Proxy/Nginx/Rate Limiting/Bucket Capacity; FIX-06 = MySQL/Playwright CI; FIX-07C = Doctor Deactivation Protection; FIX-07D = Patient Duplicate Warning.
 
 FIX-08 hoặc production-release gates: limiter in-memory theo instance, capacity fail-closed;
 trusted loopback không chống local process không đáng tin; production bind/firewall chưa xác minh;
