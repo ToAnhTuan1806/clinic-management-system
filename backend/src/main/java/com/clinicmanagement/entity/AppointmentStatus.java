@@ -1,6 +1,7 @@
 package com.clinicmanagement.entity;
 
 public enum AppointmentStatus {
+    AWAITING_PAYMENT,
     PENDING,
     CONFIRMED,
     CHECKED_IN,

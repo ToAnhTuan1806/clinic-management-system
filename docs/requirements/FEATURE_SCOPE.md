@@ -214,10 +214,10 @@ tích hợp ngân hàng hoặc logic doanh thu trong D01. FR-15 không phải đ
 
 ## PLANNED và giới hạn bàn giao
 
-FR-16 Backend catalog được triển khai tại S4-03; chưa nghiệm thu full Frontend integration. FR-15/17/18 đã được duyệt thiết kế nhưng chưa triển khai. FR-19–FR-26 vẫn chưa được phê duyệt/triển khai.
+FR-16 Backend catalog được triển khai tại S4-03; chưa nghiệm thu full Frontend integration. FR-15/17/18 đã được duyệt thiết kế; S4-04-A bổ sung checkout foundation, chưa có thanh toán/hoàn tiền/billing. FR-19–FR-26 vẫn chưa được phê duyệt/triển khai.
 Correction hồ sơ hoàn tất, retention audit, CSV/export, email/SMS/push và nhắc lịch tự động còn PLANNED.
 [SCHEMA_REVIEW_D01](../SCHEMA_REVIEW_D01.md) giữ review lịch sử; schema hiện hành là
-[DATABASE_DESIGN V15](../database/DATABASE_DESIGN.md), payload/quyền/error/pagination là
+[DATABASE_DESIGN V16](../database/DATABASE_DESIGN.md), payload/quyền/error/pagination là
 [API_CONTRACT](../API_CONTRACT.md). Không dùng các câu hỏi cũ về JWT/slot/status làm blocker hiện tại.
 
 Kết quả tích hợp **FIX-07C + FIX-07D (Backend & Frontend)** thực thi trên MySQL **8.4.13** cô lập (Backend/migrations không đổi từ `0a2f01f`): local Unit/H2 **464**, MySQL **318**,
@@ -242,3 +242,20 @@ Không seed giá giả; V15 thêm bảng độc lập, bảo toàn dữ liệu V
 Chưa triển khai Frontend trong package này, appointment snapshot, checkout, giữ chỗ thanh toán,
 payOS/webhook, hoàn tiền, billing hoặc financial reporting. Không thay đổi booking baseline.
 Production và historical account inventory vẫn PENDING.
+
+## S4-04-A — Appointment checkout foundation (Backend/DB)
+
+IMPLEMENTED: service checkout, immutable BIGINT VND snapshots, financial owner snapshot,
+zero-deposit PENDING, positive-deposit AWAITING_PAYMENT hold 10 phút, exact-boundary expiration,
+idempotent replay, slot reclaim, ownership và lifecycle/concurrency guards. V16 chỉ bổ sung
+appointment metadata; không giả financial data cho legacy records.
+
+`CLINICOS_CHECKOUT_ENABLED=false` mặc định giữ legacy booking. Bật rõ ràng trong development/QA
+mới cho tạo checkout và chặn legacy booking mới; authorized legacy replay vẫn được phép.
+Production/unknown profiles fail closed nếu cố bật; expiration vẫn chạy khi creation gate tắt.
+
+Phạm vi này không triển khai Frontend, provider/payOS, webhook, settlement, refunds, billing,
+financial reporting hoặc V17. Không phải full FR-15/16/17/18 acceptance và không production-ready.
+Payment persistence thuộc S4-05 chưa triển khai. Các đoạn S4-03 phía trên mô tả giới hạn package
+lịch sử; contract hiện hành xem [API](../API_CONTRACT.md#s4-04-a--appointment-checkout-foundation).
+Production gates và historical account inventory vẫn PENDING.

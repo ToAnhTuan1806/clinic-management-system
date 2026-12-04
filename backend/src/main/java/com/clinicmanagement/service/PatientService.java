@@ -41,11 +41,13 @@ public class PatientService {
 
     private final PatientRepository patients;
     private final UserRepository users;
+    private final com.clinicmanagement.repository.AppointmentRepository appointments;
     private final Random random = new Random();
 
-    public PatientService(PatientRepository patients, UserRepository users) {
+    public PatientService(PatientRepository patients, UserRepository users, com.clinicmanagement.repository.AppointmentRepository appointments) {
         this.patients = patients;
         this.users = users;
+        this.appointments=appointments;
     }
 
     public PageResponse<PatientResponse> list(AuthenticatedUser viewer, String q, Boolean active, int page, int size) {
@@ -132,6 +134,8 @@ public class PatientService {
         }
 
         Patient patient = patients.findLocked(id).orElseThrow(ManagementException::missing);
+        if(patient.isActive() && Boolean.FALSE.equals(request.isActive()) && appointments.existsByPatientIdAndStatus(id,com.clinicmanagement.entity.AppointmentStatus.AWAITING_PAYMENT))
+            throw ManagementException.conflict("APPOINTMENT_CONFLICT","Patient has an unreleased payment hold.");
 
         String effectiveFullName = patient.getFullName();
         if (request.fullName() != null) {

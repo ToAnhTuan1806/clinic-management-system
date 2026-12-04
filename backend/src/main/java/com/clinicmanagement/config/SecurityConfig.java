@@ -101,6 +101,8 @@ public class SecurityConfig {
                                 "/api/v1/appointments/*/check-in",
                                 "/api/v1/appointments/*/no-show")
                             .hasRole("RECEPTIONIST")
+                        .requestMatchers(HttpMethod.POST, "/api/v1/appointment-checkouts").hasAnyRole("RECEPTIONIST", "PATIENT")
+                        .requestMatchers(HttpMethod.GET, "/api/v1/appointment-checkouts/*").hasAnyRole("ADMIN", "RECEPTIONIST", "PATIENT")
                         .requestMatchers(HttpMethod.POST, "/api/v1/appointments")
                             .hasAnyRole("RECEPTIONIST", "PATIENT")
                         .requestMatchers(HttpMethod.PATCH, "/api/v1/appointments/*/slot")

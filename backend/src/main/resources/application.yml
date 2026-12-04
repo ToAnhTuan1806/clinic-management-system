@@ -30,6 +30,12 @@ spring:
       fail-on-unknown-properties: true
 
 clinic:
+  checkout:
+    enabled: ${CLINICOS_CHECKOUT_ENABLED:false}
+    expiration:
+      enabled: ${CLINICOS_HOLD_SCHEDULER_ENABLED:true}
+      delay-ms: ${CLINICOS_HOLD_EXPIRATION_DELAY_MS:30000}
+      batch-size: ${CLINICOS_HOLD_EXPIRATION_BATCH_SIZE:100}
   security:
     jwt:
       secret-base64: ${JWT_SECRET:}

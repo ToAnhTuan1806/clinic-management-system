@@ -21,7 +21,7 @@ Modules: Auth/Google OAuth, Profile, Specialties/Doctors, Patients, Doctor Sched
 Appointments/lifecycle, Medical Records/release/history, Prescriptions (mô phỏng), Dashboard,
 Notifications, Reports/Audit, Medical Services catalog (S4-03 Backend). Không có Payment/Billing/AI.
 
-Flyway migrate **V1–V15** từ `classpath:db/migration` trước Hibernate `ddl-auto=validate`.
+Flyway migrate **V1–V16** từ `classpath:db/migration` trước Hibernate `ddl-auto=validate`.
 Không tự baseline, `clean-disabled=true`, SQL init tắt, open-in-view=false, JDBC timezone UTC.
 Không sửa migration đã áp dụng hoặc dùng Hibernate update/create để thay migration.
 Xem [schema hiện hành](../docs/database/DATABASE_DESIGN.md).
@@ -146,3 +146,30 @@ V13→V14 và V14→V15/data preservation, Hibernate validate PASS. V1–V14 SHA
 so với baseline `96a9ad0`. Nguồn local: JUnit XML trong build/test-results và runner evidence
 `build/s4-01b-a8877a78bdfc/evidence.json` (ignored; label runner lịch sử S4-01B-FIX-01).
 Không thay kết quả local bằng remote CI; remote S4-03 chưa chạy. Owned container/volume đã dọn.
+
+## S4-04-A — Checkout foundation / V16
+
+Backend/DB development/QA only: [checkout contract](../docs/API_CONTRACT.md#s4-04-a--appointment-checkout-foundation),
+[V16 design](../docs/database/DATABASE_DESIGN.md#s4-04-a--v16-appointment-checkout-metadata).
+POST/GET `/api/v1/appointment-checkouts` cung cấp snapshot và hold; không payment provider,
+webhook, refund, billing hoặc V17. Chưa production-ready/full financial acceptance.
+
+| Environment variable | Default | Meaning |
+| --- | --- | --- |
+| CLINICOS_CHECKOUT_ENABLED | false | New checkout; true chỉ với explicit dev/qa/test/mysql-integration profiles |
+| CLINICOS_HOLD_SCHEDULER_ENABLED | true | Expire existing holds, độc lập creation gate |
+| CLINICOS_HOLD_EXPIRATION_DELAY_MS | 30000 | Fixed delay và initial delay scheduler, milliseconds |
+| CLINICOS_HOLD_EXPIRATION_BATCH_SIZE | 100 | 1–500 rows mỗi batch, mỗi row transaction riêng |
+
+QA opt-in: `SPRING_PROFILES_ACTIVE=qa` cùng `CLINICOS_CHECKOUT_ENABLED=true`; không bật trên
+production. Khi tắt, legacy booking giữ nguyên; khi bật, legacy new booking 409, authorized
+legacy replay được bảo toàn. Không gọi provider hay giữ lock qua network. Scheduler failure
+chỉ log exception class, tiếp tục row sau; GET/competing booking có thể reclaim expired holds.
+
+Full backend/MySQL/build regression dùng runner từ repository root:
+
+```powershell
+python database/qa/validate_s4_01b.py --cleanup
+```
+
+Runner label FIX-01 được giữ nguyên; không thay shared runner chỉ để đổi tên task.

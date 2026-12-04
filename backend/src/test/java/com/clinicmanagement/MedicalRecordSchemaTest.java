@@ -32,7 +32,7 @@ class MedicalRecordSchemaTest {
     @Test
     void h2FixtureEnforcesTheSameCoreConstraints() throws Exception {
         try (var connection = DriverManager.getConnection("jdbc:h2:mem:" + UUID.randomUUID(), "sa", "")) {
-            for (String fixture : List.of("users", "catalog", "patient", "schedule", "appointment", "medical-record")) {
+            for (String fixture : List.of("users", "catalog", "medical-service", "patient", "schedule", "appointment", "medical-record")) {
                 ScriptUtils.executeSqlScript(connection, new ClassPathResource("fixtures/" + fixture + "-schema.sql"));
             }
             var db = jdbc(connection);
