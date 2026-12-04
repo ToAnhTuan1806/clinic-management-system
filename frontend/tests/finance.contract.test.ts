@@ -17,9 +17,11 @@ import { validateManualReceiptDraft } from '@/billing/model'
 import { createFinanceApi, decodeFinancialReportEnvelope } from '@/finance/api'
 import {
   FinanceError,
+  canReadExistingCheckout,
   financeErrorMessage,
   formatSignedVndCurrency,
   isNegativeVnd,
+  resolveCancellationGateState,
   validFinanceReference,
   validSignedArbitraryVnd,
 } from '@/finance/model'
@@ -184,7 +186,7 @@ describe('FE-FIN02 & FE-FIN03: Strict S4-06 DTO decoders & exact signed/unsigned
       }),
     ).toThrow(FinanceError)
 
-    // Strict 8-field RefundEligibilityResponse decoder & consistency invariants
+    // Strict 8-field RefundEligibilityResponse decoder & FIN-FINAL-02 conservation invariants
     const eligOk = decodeRefundEligibilityEnvelope({
       data: {
         receiptId: '301',
@@ -199,6 +201,37 @@ describe('FE-FIN02 & FE-FIN03: Strict S4-06 DTO decoders & exact signed/unsigned
     })
     expect(eligOk.refundableVnd).toBe('40000')
     expect(eligOk.canRefund).toBe(true)
+
+    // FIN-FINAL-02: policy-capped refundableVnd < available (sum <= amount) is VALID!
+    const eligCapped = decodeRefundEligibilityEnvelope({
+      data: {
+        receiptId: '302',
+        amountVnd: '100000',
+        allocatedVnd: '0',
+        reservedRefundVnd: '0',
+        completedRefundVnd: '0',
+        refundableVnd: '50000',
+        canRefund: true,
+        blockedReason: null,
+      },
+    })
+    expect(eligCapped.refundableVnd).toBe('50000')
+    expect(eligCapped.canRefund).toBe(true)
+
+    // FIN-FINAL-02: arbitrary precision (> Number.MAX_SAFE_INTEGER) exact string conservation
+    const eligBig = decodeRefundEligibilityEnvelope({
+      data: {
+        receiptId: '303',
+        amountVnd: '90071992547409999999',
+        allocatedVnd: '10000000000000000000',
+        reservedRefundVnd: '20000000000000000000',
+        completedRefundVnd: '30000000000000000000',
+        refundableVnd: '25000000000000000000',
+        canRefund: true,
+        blockedReason: null,
+      },
+    })
+    expect(eligBig.refundableVnd).toBe('25000000000000000000')
 
     for (const reason of [
       'FINANCIAL_ALLOCATION_CONFLICT',
@@ -221,7 +254,7 @@ describe('FE-FIN02 & FE-FIN03: Strict S4-06 DTO decoders & exact signed/unsigned
       expect(blocked.blockedReason).toBe(reason)
     }
 
-    // Rejects extra keys, unknown blockedReason, or inconsistent canRefund/refundableVnd/totals
+    // Rejects extra keys, over-allocation (> amount), unknown blockedReason, or inconsistent canRefund/refundableVnd
     expect(() =>
       decodeRefundEligibilityEnvelope({ data: { ...eligOk, extra: 1 } }),
     ).toThrow(FinanceError)
@@ -232,7 +265,20 @@ describe('FE-FIN02 & FE-FIN03: Strict S4-06 DTO decoders & exact signed/unsigned
     ).toThrow(FinanceError)
     expect(() =>
       decodeRefundEligibilityEnvelope({
+        data: {
+          ...eligBig,
+          refundableVnd: '30071992547410000000',
+        },
+      }),
+    ).toThrow(FinanceError)
+    expect(() =>
+      decodeRefundEligibilityEnvelope({
         data: { ...eligOk, canRefund: false, blockedReason: null },
+      }),
+    ).toThrow(FinanceError)
+    expect(() =>
+      decodeRefundEligibilityEnvelope({
+        data: { ...eligOk, refundableVnd: '0', canRefund: true },
       }),
     ).toThrow(FinanceError)
     expect(() =>
@@ -245,6 +291,98 @@ describe('FE-FIN02 & FE-FIN03: Strict S4-06 DTO decoders & exact signed/unsigned
         },
       }),
     ).toThrow(FinanceError)
+
+    // FIN-FINAL-03: Feature gate compatibility across flag combinations
+    expect(canReadExistingCheckout(false, false, false)).toBe(false)
+    expect(canReadExistingCheckout(false, true, false)).toBe(true)
+    expect(canReadExistingCheckout(false, false, true)).toBe(true)
+    expect(canReadExistingCheckout(true, false, false)).toBe(true)
+
+    // Even when checkout creation OFF & finance OFF on real API, SERVICE appointments are blocked (never legacy cancel!)
+    expect(
+      resolveCancellationGateState({
+        financeEnabled: false,
+        bookingGatewayMode: 'real',
+        refundGatewayMode: 'real',
+        previewLoaded: true,
+        previewError: false,
+        previewPolicyVersion: 'S4-V1',
+        previewCanCancel: true,
+      }),
+    ).toEqual({
+      needsPreview: true,
+      blockedByFinanceFlag: true,
+      blockedByPreviewError: false,
+      canSubmit: false,
+    })
+    // Preview error fails closed (never guesses legacy)
+    expect(
+      resolveCancellationGateState({
+        financeEnabled: false,
+        bookingGatewayMode: 'real',
+        refundGatewayMode: 'real',
+        previewLoaded: false,
+        previewError: true,
+        previewPolicyVersion: null,
+        previewCanCancel: false,
+      }),
+    ).toEqual({
+      needsPreview: true,
+      blockedByFinanceFlag: false,
+      blockedByPreviewError: true,
+      canSubmit: false,
+    })
+    // Confirmed legacy appointment (policyVersion === null) can cancel safely when finance OFF
+    expect(
+      resolveCancellationGateState({
+        financeEnabled: false,
+        bookingGatewayMode: 'real',
+        refundGatewayMode: 'real',
+        previewLoaded: true,
+        previewError: false,
+        previewPolicyVersion: null,
+        previewCanCancel: true,
+      }),
+    ).toEqual({
+      needsPreview: true,
+      blockedByFinanceFlag: false,
+      blockedByPreviewError: false,
+      canSubmit: true,
+    })
+    // Booking mock without finance mock (default mock E2E) does not probe unreachable real backend
+    expect(
+      resolveCancellationGateState({
+        financeEnabled: false,
+        bookingGatewayMode: 'mock',
+        refundGatewayMode: 'real',
+        previewLoaded: false,
+        previewError: false,
+        previewPolicyVersion: null,
+        previewCanCancel: false,
+      }),
+    ).toEqual({
+      needsPreview: false,
+      blockedByFinanceFlag: false,
+      blockedByPreviewError: false,
+      canSubmit: true,
+    })
+    // Pending gateway does not block legacy cancellation
+    expect(
+      resolveCancellationGateState({
+        financeEnabled: false,
+        bookingGatewayMode: 'pending',
+        refundGatewayMode: 'pending',
+        previewLoaded: false,
+        previewError: false,
+        previewPolicyVersion: null,
+        previewCanCancel: false,
+      }),
+    ).toEqual({
+      needsPreview: false,
+      blockedByFinanceFlag: false,
+      blockedByPreviewError: false,
+      canSubmit: true,
+    })
     expect(validFinanceReference('FT2633801928374_A:1/2-3.4')).toBe(true)
     expect(validFinanceReference(' bad ref with spaces')).toBe(false)
     expect(validFinanceReference('-starts-with-dash')).toBe(false)

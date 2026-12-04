@@ -1,7 +1,12 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useLocation } from 'react-router'
 import { isCheckoutEnabled } from '@/checkout/gateway'
-import { isFinanceEnabled } from '@/finance/model'
+import {
+  canReadExistingCheckout,
+  isFinanceEnabled,
+  resolveCancellationGateState,
+} from '@/finance/model'
+import { isPaymentEnabled } from '@/payment/gateway'
 import { refundGateway } from '@/refunds/gateway'
 import {
   cancellationTypeLabels,
@@ -351,12 +356,14 @@ function AppointmentsWorkspace({ relatedId }: { relatedId: string | null }) {
     }
   }
 
-  // Fetch authoritative cancellation refund preview when finance gate is ON,
-  // or safely detect SERVICE appointments when checkout is ON while finance UI is OFF (INT-FIN03).
-  const needsCancelPreview =
-    isFinanceEnabled || (isCheckoutEnabled && refundGateway.mode !== 'pending')
+  // FIN-FINAL-03: Probe cancellation-preview whenever finance is ON or booking+refund gateways are aligned
+  // on the same backend/mock, regardless of VITE_CHECKOUT_ENABLED, so existing SERVICE appointments never send a legacy cancel payload.
+  const baseNeedsCancelPreview =
+    isFinanceEnabled ||
+    (refundGateway.mode !== 'pending' &&
+      bookingGateway.mode === refundGateway.mode)
   const cancelPreviewKey =
-    needsCancelPreview && cancelApp
+    baseNeedsCancelPreview && cancelApp
       ? `${cancelApp.id}:${cancelType}:${cancelPreviewRev}`
       : ''
   const currentCancelPreview =
@@ -368,12 +375,17 @@ function AppointmentsWorkspace({ relatedId }: { relatedId: string | null }) {
   )
   const cancelPreview = currentCancelPreview?.data ?? null
   const cancelPreviewError = currentCancelPreview?.error ?? ''
-  const serviceCancelBlockedByFlag = Boolean(
-    !isFinanceEnabled &&
-    isCheckoutEnabled &&
-    cancelPreview &&
-    cancelPreview.policyVersion,
-  )
+  const cancelGate = resolveCancellationGateState({
+    financeEnabled: isFinanceEnabled,
+    bookingGatewayMode: bookingGateway.mode,
+    refundGatewayMode: refundGateway.mode,
+    previewLoaded: Boolean(cancelPreview),
+    previewError: Boolean(cancelPreviewError),
+    previewPolicyVersion: cancelPreview?.policyVersion ?? null,
+    previewCanCancel: Boolean(cancelPreview?.canCancel),
+  })
+  const needsCancelPreview = cancelGate.needsPreview
+  const serviceCancelBlockedByFlag = cancelGate.blockedByFinanceFlag
 
   useEffect(() => {
     if (!needsCancelPreview || !cancelApp || !cancelPreviewKey) return
@@ -429,7 +441,13 @@ function AppointmentsWorkspace({ relatedId }: { relatedId: string | null }) {
       )
       return
     }
-    if (isFinanceEnabled && (!cancelPreview || !cancelPreview.canCancel)) {
+    if (cancelGate.blockedByPreviewError) {
+      setCancelError(
+        'Không thể kiểm tra loại lịch khám từ máy chủ. Không cho phép gửi yêu cầu hủy legacy khi chưa xác minh — vui lòng tải lại xem trước.',
+      )
+      return
+    }
+    if (needsCancelPreview && !cancelGate.canSubmit) {
       setCancelError(
         cancelPreview?.blockedReason ||
           'Chưa tải được dự kiến hoàn tiền từ máy chủ. Vui lòng tải lại xem trước trước khi xác nhận hủy.',
@@ -878,7 +896,11 @@ function AppointmentsWorkspace({ relatedId }: { relatedId: string | null }) {
 
                   <div className="flex items-center gap-2">
                     {app.status === 'AWAITING_PAYMENT' &&
-                      isCheckoutEnabled &&
+                      canReadExistingCheckout(
+                        isCheckoutEnabled,
+                        isPaymentEnabled,
+                        isFinanceEnabled,
+                      ) &&
                       role !== 'DOCTOR' && (
                         <Button
                           asChild
@@ -1179,6 +1201,40 @@ function AppointmentsWorkspace({ relatedId }: { relatedId: string | null }) {
             </Alert>
           )}
 
+          {!isFinanceEnabled &&
+            needsCancelPreview &&
+            (loadingCancelPreview || cancelPreviewError) && (
+              <div className="my-3">
+                {loadingCancelPreview ? (
+                  <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                    <Loader2
+                      className="size-3.5 animate-spin"
+                      aria-hidden="true"
+                    />
+                    <span>Đang kiểm tra điều kiện hủy lịch từ máy chủ...</span>
+                  </div>
+                ) : (
+                  <Alert variant="destructive" role="alert">
+                    <AlertDescription className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <span>
+                        Không thể xác minh điều kiện hủy lịch (
+                        {cancelPreviewError}). Không gửi yêu cầu hủy legacy khi
+                        chưa xác minh.
+                      </span>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => setCancelPreviewRev((v) => v + 1)}
+                      >
+                        Tải lại kiểm tra
+                      </Button>
+                    </AlertDescription>
+                  </Alert>
+                )}
+              </div>
+            )}
+
           {/* S4-06 Authoritative Cancellation Preview & Refund Policy (FE-FIN04, FE-FIN05, FE-FIN06) */}
           {isFinanceEnabled && cancelApp && (
             <div className="my-3 space-y-2.5 rounded-lg border bg-muted/30 p-3 text-xs">
@@ -1324,8 +1380,7 @@ function AppointmentsWorkspace({ relatedId }: { relatedId: string | null }) {
                 submittingCancel ||
                 serviceCancelBlockedByFlag ||
                 (needsCancelPreview && loadingCancelPreview) ||
-                (isFinanceEnabled &&
-                  (!cancelPreview || !cancelPreview.canCancel))
+                !cancelGate.canSubmit
               }
               className="gap-2"
             >

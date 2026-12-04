@@ -29,6 +29,7 @@ import { refundGateway } from '@/refunds/gateway'
 import {
   MANUAL_RECEIPT_REFUND_REASONS,
   financeErrorMessage,
+  formatExactVndCurrency,
   formatVndCurrency,
   reconciliationRecordTypeLabels,
   refundEligibilityBlockedLabels,
@@ -190,7 +191,7 @@ export function AdminReconciliationQueue() {
     }
     if (BigInt(parsed) > BigInt(eligibility.refundableVnd)) {
       setRefundError(
-        `Số tiền yêu cầu hoàn không được vượt quá số tiền đủ điều kiện hoàn từ máy chủ (${formatVndCurrency(eligibility.refundableVnd)}).`,
+        `Số tiền yêu cầu hoàn không được vượt quá số tiền đủ điều kiện hoàn từ máy chủ (${formatExactVndCurrency(eligibility.refundableVnd)}).`,
       )
       return
     }
@@ -239,7 +240,7 @@ export function AdminReconciliationQueue() {
           if (fresh) {
             setReconfirmNotice(
               fresh.canRefund
-                ? `Số tiền đủ điều kiện hoàn trên máy chủ đã cập nhật thành ${formatVndCurrency(fresh.refundableVnd)}. Vui lòng kiểm tra số tiền và xác nhận lại.`
+                ? `Số tiền đủ điều kiện hoàn trên máy chủ đã cập nhật thành ${formatExactVndCurrency(fresh.refundableVnd)}. Vui lòng kiểm tra số tiền và xác nhận lại.`
                 : `Biên nhận hiện không còn đủ điều kiện hoàn (${fresh.blockedReason ? refundEligibilityBlockedLabels[fresh.blockedReason] : '0 ₫'}).`,
             )
           }
@@ -468,27 +469,27 @@ export function AdminReconciliationQueue() {
                 </dd>
                 <dt className="text-muted-foreground">Số tiền thực nhận:</dt>
                 <dd className="text-right font-semibold tabular-nums">
-                  {formatVndCurrency(eligibility.amountVnd)}
+                  {formatExactVndCurrency(eligibility.amountVnd)}
                 </dd>
                 <dt className="text-muted-foreground">Số tiền đã phân bổ:</dt>
                 <dd className="text-right tabular-nums">
-                  {formatVndCurrency(eligibility.allocatedVnd)}
+                  {formatExactVndCurrency(eligibility.allocatedVnd)}
                 </dd>
                 <dt className="text-muted-foreground">
                   Số tiền đang giữ để hoàn:
                 </dt>
                 <dd className="text-right text-amber-700 dark:text-amber-400 tabular-nums">
-                  {formatVndCurrency(eligibility.reservedRefundVnd)}
+                  {formatExactVndCurrency(eligibility.reservedRefundVnd)}
                 </dd>
                 <dt className="text-muted-foreground">Số tiền đã hoàn:</dt>
                 <dd className="text-right tabular-nums">
-                  {formatVndCurrency(eligibility.completedRefundVnd)}
+                  {formatExactVndCurrency(eligibility.completedRefundVnd)}
                 </dd>
                 <dt className="font-semibold text-foreground">
                   Số tiền đủ điều kiện hoàn:
                 </dt>
                 <dd className="text-right font-bold text-primary tabular-nums">
-                  {formatVndCurrency(eligibility.refundableVnd)}
+                  {formatExactVndCurrency(eligibility.refundableVnd)}
                 </dd>
                 <dt className="text-muted-foreground">Thực nhận lúc:</dt>
                 <dd className="text-right">

@@ -2,10 +2,12 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 import {
   AlertCircle,
+  AlertTriangle,
   ArrowRight,
   Calendar,
   ChevronLeft,
   Clock,
+  Loader2,
   RefreshCw,
   Search,
   ShieldCheck,
@@ -52,11 +54,23 @@ import {
 } from '@/schedule/model'
 import { medicalServiceGateway } from '@/service-catalog/gateway'
 import {
+  MedicalServiceError,
   medicalServiceMessage,
   type MedicalService,
 } from '@/service-catalog/model'
 
 type WizardStep = 1 | 2 | 3 | 4
+
+interface PriceChangePrompt {
+  oldPriceVnd: string
+  oldDepositVnd: string
+  oldSlotMinutes: number
+  reloading: boolean
+  reloadError: string
+  updatedService: MedicalService | null
+  serviceInactive: boolean
+  reconfirmed: boolean
+}
 
 const STEPS: { step: WizardStep; label: string }[] = [
   { step: 1, label: 'Dịch vụ khám' },
@@ -125,13 +139,19 @@ function ServiceBookingWorkspace() {
   const [patients, setPatients] = useState<Patient[]>([])
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({})
   const [submitError, setSubmitError] = useState('')
+  const [priceChange, setPriceChange] = useState<PriceChangePrompt | null>(null)
+  const priceReloadRef = useRef<AbortController | null>(null)
   const { pending: submitting, run: runSubmit } = useSubmission()
 
-  // Stable requestKey per checkout intent (reused on retry, regenerated on intentional payload change)
+  // Stable requestKey per checkout intent (reused on retry/timeout, regenerated only on new intent)
   const intentKeyRef = useRef<{ signature: string; key: string }>({
     signature: '',
     key: generateCheckoutRequestKey(),
   })
+
+  useEffect(() => {
+    return () => priceReloadRef.current?.abort()
+  }, [])
 
   // Load active specialties for filter & display
   useEffect(() => {
@@ -312,6 +332,8 @@ function ServiceBookingWorkspace() {
 
   // Selecting a service resets doctor & slot cleanly (FE-CO07)
   const handleSelectService = (service: MedicalService) => {
+    priceReloadRef.current?.abort()
+    setPriceChange(null)
     if (selectedService?.id !== service.id) {
       setSelectedService(service)
       setSelectedDoctor(null)
@@ -324,6 +346,8 @@ function ServiceBookingWorkspace() {
 
   // Selecting a doctor resets slot cleanly (FE-CO07)
   const handleSelectDoctor = (doctor: Doctor) => {
+    priceReloadRef.current?.abort()
+    setPriceChange(null)
     if (selectedDoctor?.id !== doctor.id) {
       setSelectedDoctor(doctor)
       setSelectedSlot(null)
@@ -335,20 +359,93 @@ function ServiceBookingWorkspace() {
 
   // Changing date resets slot cleanly (FE-CO07)
   const handleChangeDate = (nextDate: string) => {
+    priceReloadRef.current?.abort()
+    setPriceChange(null)
     setSelectedDate(nextDate)
     setSelectedSlot(null)
     setSubmitError('')
   }
 
   const handleSelectSlot = (slot: ScheduleSlot) => {
+    priceReloadRef.current?.abort()
+    setPriceChange(null)
     setSelectedSlot(slot)
     setSubmitError('')
     setFieldErrors({})
     setStep(4)
   }
 
-  const resolveRequestKey = (signature: string) => {
-    if (intentKeyRef.current.signature !== signature) {
+  const reloadAuthoritativeService = (service: MedicalService) => {
+    priceReloadRef.current?.abort()
+    const controller = new AbortController()
+    priceReloadRef.current = controller
+    setPriceChange({
+      oldPriceVnd: service.priceVnd,
+      oldDepositVnd: service.depositVnd,
+      oldSlotMinutes: service.slotMinutes,
+      reloading: true,
+      reloadError: '',
+      updatedService: null,
+      serviceInactive: false,
+      reconfirmed: false,
+    })
+    void medicalServiceGateway
+      .get(service.id, controller.signal)
+      .then((fresh) => {
+        if (controller.signal.aborted) return
+        if (!fresh.isActive) {
+          setPriceChange((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  reloading: false,
+                  serviceInactive: true,
+                  updatedService: null,
+                }
+              : null,
+          )
+          return
+        }
+        setPriceChange((prev) =>
+          prev
+            ? {
+                ...prev,
+                reloading: false,
+                reloadError: '',
+                updatedService: fresh,
+              }
+            : null,
+        )
+      })
+      .catch((err) => {
+        if (controller.signal.aborted) return
+        if (err instanceof MedicalServiceError && err.status === 404) {
+          setPriceChange((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  reloading: false,
+                  serviceInactive: true,
+                  updatedService: null,
+                }
+              : null,
+          )
+          return
+        }
+        setPriceChange((prev) =>
+          prev
+            ? {
+                ...prev,
+                reloading: false,
+                reloadError: medicalServiceMessage(err),
+              }
+            : null,
+        )
+      })
+  }
+
+  const resolveRequestKey = (signature: string, forceNew = false) => {
+    if (forceNew || intentKeyRef.current.signature !== signature) {
       intentKeyRef.current = {
         signature,
         key: generateCheckoutRequestKey(),
@@ -357,14 +454,16 @@ function ServiceBookingWorkspace() {
     return intentKeyRef.current.key
   }
 
-  const handleSubmitCheckout = async (event: React.FormEvent) => {
-    event.preventDefault()
-    if (!selectedService || !selectedSlot) return
+  const submitCheckoutForService = async (
+    targetService: MedicalService,
+    forceNewIntent = false,
+  ) => {
+    if (!selectedSlot) return
     if (
       !canSubmitDepositCheckout(
         isCheckoutEnabled,
         isPaymentEnabled,
-        selectedService.depositVnd,
+        targetService.depositVnd,
       )
     ) {
       setSubmitError(
@@ -375,18 +474,22 @@ function ServiceBookingWorkspace() {
     setSubmitError('')
 
     const signature = checkoutIntentSignature({
-      medicalServiceId: selectedService.id,
+      medicalServiceId: targetService.id,
       scheduleId: selectedSlot.scheduleId,
       startAt: selectedSlot.startsAt,
+      expectedPriceVnd: targetService.priceVnd,
+      expectedDepositVnd: targetService.depositVnd,
       patientId: isReceptionist ? patientId : undefined,
       reason,
     })
-    const requestKey = resolveRequestKey(signature)
+    const requestKey = resolveRequestKey(signature, forceNewIntent)
     const input = {
-      medicalServiceId: selectedService.id,
+      medicalServiceId: targetService.id,
       scheduleId: selectedSlot.scheduleId,
       startAt: selectedSlot.startsAt,
       requestKey,
+      expectedPriceVnd: targetService.priceVnd,
+      expectedDepositVnd: targetService.depositVnd,
       reason: reason.trim() || undefined,
       ...(isReceptionist ? { patientId: patientId.trim() } : {}),
     }
@@ -398,10 +501,10 @@ function ServiceBookingWorkspace() {
     await runSubmit(async () => {
       try {
         const result = await checkoutGateway.create(input)
-        // Track unacknowledged price changes in JS memory (never browser storage) across checkout & /payments/:id.
+        // Defense-in-depth: track any unexpected snapshot variance in JS memory (never browser storage).
         recordPendingPriceAck(sessionVersion, result.snapshot.appointmentId, {
-          displayedPriceVnd: selectedService.priceVnd,
-          displayedDepositVnd: selectedService.depositVnd,
+          displayedPriceVnd: targetService.priceVnd,
+          displayedDepositVnd: targetService.depositVnd,
           snapshotPriceVnd: result.snapshot.priceVnd,
           snapshotDepositVnd: result.snapshot.depositVnd,
         })
@@ -410,12 +513,18 @@ function ServiceBookingWorkspace() {
           state: {
             snapshot: result.snapshot,
             replayed: result.replayed,
-            displayedPriceVnd: selectedService.priceVnd,
-            displayedDepositVnd: selectedService.depositVnd,
+            displayedPriceVnd: targetService.priceVnd,
+            displayedDepositVnd: targetService.depositVnd,
           },
         })
       } catch (error) {
         if (error instanceof CheckoutError) {
+          if (error.code === 'CHECKOUT_PRICE_CHANGED') {
+            // PAY-FINAL-01: stop mutation, never auto-retry, reload authoritative service & require explicit reconfirmation.
+            setSubmitError('')
+            reloadAuthoritativeService(targetService)
+            return
+          }
           if (
             error.code === 'SLOT_ALREADY_BOOKED' ||
             error.code === 'SLOT_UNAVAILABLE'
@@ -432,10 +541,55 @@ function ServiceBookingWorkspace() {
               key: generateCheckoutRequestKey(),
             }
           }
+          if (error.status === 0 || error.status >= 500) {
+            // Preserve requestKey + expected quote on unknown outcome so explicit retry verifies safely.
+            setSubmitError(
+              'Không rõ kết quả từ máy chủ do lỗi mạng hoặc quá thời gian chờ. Chưa xác nhận tạo lịch — bấm gửi lại để kiểm tra an toàn bằng cùng mã yêu cầu mà không tạo trùng lịch.',
+            )
+            return
+          }
         }
         setSubmitError(checkoutErrorMessage(error))
       }
     })
+  }
+
+  const handleSubmitCheckout = async (event: React.FormEvent) => {
+    event.preventDefault()
+    if (!selectedService || !selectedSlot || priceChange) return
+    await submitCheckoutForService(selectedService, false)
+  }
+
+  const handleConfirmUpdatedPrice = async () => {
+    if (!priceChange?.updatedService || !priceChange.reconfirmed) return
+    const fresh = priceChange.updatedService
+    setSelectedService(fresh)
+    setPriceChange(null)
+    setServiceRevision((v) => v + 1)
+    await submitCheckoutForService(fresh, true)
+  }
+
+  const handleDeclinePriceChange = () => {
+    priceReloadRef.current?.abort()
+    setPriceChange(null)
+    setSelectedService(null)
+    setSelectedDoctor(null)
+    setSelectedSlot(null)
+    setSubmitError('')
+    setFieldErrors({})
+    setServiceRevision((v) => v + 1)
+    setStep(1)
+  }
+
+  const handleReselectSlotForUpdatedDuration = () => {
+    if (!priceChange?.updatedService) return
+    const fresh = priceChange.updatedService
+    setSelectedService(fresh)
+    setPriceChange(null)
+    setSelectedSlot(null)
+    setSlotRevision((v) => v + 1)
+    setSubmitError('')
+    setStep(3)
   }
 
   return (
@@ -480,7 +634,14 @@ function ServiceBookingWorkspace() {
                 <button
                   type="button"
                   disabled={!canJump}
-                  onClick={() => canJump && setStep(item.step)}
+                  onClick={() => {
+                    if (!canJump) return
+                    if (item.step !== 4) {
+                      priceReloadRef.current?.abort()
+                      setPriceChange(null)
+                    }
+                    setStep(item.step)
+                  }}
                   aria-current={isCurrent ? 'step' : undefined}
                   className={`flex w-full items-center gap-2.5 rounded-xl border px-3 py-2.5 text-left text-xs transition sm:text-sm ${
                     isCurrent
@@ -906,7 +1067,11 @@ function ServiceBookingWorkspace() {
               variant="outline"
               size="sm"
               className="gap-1.5"
-              onClick={() => setStep(3)}
+              onClick={() => {
+                priceReloadRef.current?.abort()
+                setPriceChange(null)
+                setStep(3)
+              }}
             >
               <ChevronLeft className="size-4" aria-hidden="true" />
               Đổi khung giờ
@@ -918,6 +1083,246 @@ function ServiceBookingWorkspace() {
               <AlertCircle className="size-4" aria-hidden="true" />
               <AlertDescription>{submitError}</AlertDescription>
             </Alert>
+          )}
+
+          {/* PAY-FINAL-01: Authoritative 409 CHECKOUT_PRICE_CHANGED comparison & explicit reconfirmation */}
+          {priceChange && (
+            <Card
+              role="alert"
+              data-testid="checkout-price-changed-panel"
+              className="space-y-4 border-amber-500/60 bg-amber-500/5 p-4 sm:p-5"
+            >
+              <div className="flex items-start gap-2.5">
+                <AlertTriangle
+                  className="mt-0.5 size-5 shrink-0 text-amber-600"
+                  aria-hidden="true"
+                />
+                <div className="space-y-1">
+                  <h3 className="text-sm font-semibold text-foreground">
+                    Giá hoặc tiền đặt cọc vừa thay đổi — chưa tạo lịch khám
+                  </h3>
+                  <p className="text-xs leading-relaxed text-muted-foreground">
+                    Hệ thống đã dừng yêu cầu đặt lịch để bảo vệ mức phí bạn đã
+                    xem. Chưa có lịch khám, phiên giữ chỗ hay đơn thanh toán nào
+                    được tạo.
+                  </p>
+                </div>
+              </div>
+
+              {priceChange.reloading ? (
+                <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                  <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+                  <span>
+                    Đang tải mức giá và tiền đặt cọc mới nhất từ máy chủ...
+                  </span>
+                </div>
+              ) : priceChange.serviceInactive ? (
+                <div className="space-y-3 text-xs">
+                  <p className="font-medium text-destructive">
+                    Dịch vụ khám này vừa ngừng hoạt động và không còn khả dụng
+                    để đặt lịch.
+                  </p>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={handleDeclinePriceChange}
+                  >
+                    Quay lại chọn dịch vụ khác
+                  </Button>
+                </div>
+              ) : priceChange.reloadError ? (
+                <div className="space-y-3 text-xs">
+                  <p className="font-medium text-destructive">
+                    Không thể tải mức giá mới từ máy chủ:{' '}
+                    {priceChange.reloadError}
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() =>
+                        reloadAuthoritativeService(selectedService)
+                      }
+                    >
+                      Tải lại giá mới
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      onClick={handleDeclinePriceChange}
+                    >
+                      Hủy & chọn dịch vụ khác
+                    </Button>
+                  </div>
+                </div>
+              ) : priceChange.updatedService ? (
+                (() => {
+                  const fresh = priceChange.updatedService
+                  const oldHadDeposit = hasDeposit(priceChange.oldDepositVnd)
+                  const newHasDeposit = hasDeposit(fresh.depositVnd)
+                  const durationChanged =
+                    fresh.slotMinutes !== priceChange.oldSlotMinutes
+                  const paymentAllowed = canSubmitDepositCheckout(
+                    isCheckoutEnabled,
+                    isPaymentEnabled,
+                    fresh.depositVnd,
+                  )
+                  return (
+                    <div className="space-y-3 text-xs">
+                      <div className="grid grid-cols-1 gap-2 rounded-lg border bg-background p-3 sm:grid-cols-3">
+                        <div>
+                          <p className="text-muted-foreground">Giá dịch vụ</p>
+                          <p className="mt-1 tabular-nums">
+                            <span className="text-muted-foreground line-through">
+                              {formatVndCurrency(priceChange.oldPriceVnd)}
+                            </span>{' '}
+                            →{' '}
+                            <strong className="text-foreground">
+                              {formatVndCurrency(fresh.priceVnd)}
+                            </strong>
+                          </p>
+                        </div>
+                        <div>
+                          <p className="text-muted-foreground">Tiền đặt cọc</p>
+                          <p className="mt-1 tabular-nums">
+                            <span className="text-muted-foreground line-through">
+                              {formatVndCurrency(priceChange.oldDepositVnd)}
+                            </span>{' '}
+                            →{' '}
+                            <strong className="text-primary">
+                              {formatVndCurrency(fresh.depositVnd)}
+                            </strong>
+                          </p>
+                        </div>
+                        <div>
+                          <p className="text-muted-foreground">
+                            Còn lại tại phòng khám
+                          </p>
+                          <p className="mt-1 tabular-nums">
+                            <span className="text-muted-foreground line-through">
+                              {formatVndCurrency(
+                                checkoutRemainingVnd({
+                                  priceVnd: priceChange.oldPriceVnd,
+                                  depositVnd: priceChange.oldDepositVnd,
+                                }),
+                              )}
+                            </span>{' '}
+                            →{' '}
+                            <strong className="text-foreground">
+                              {formatVndCurrency(checkoutRemainingVnd(fresh))}
+                            </strong>
+                          </p>
+                        </div>
+                      </div>
+
+                      {!oldHadDeposit && newHasDeposit && (
+                        <p className="font-medium text-amber-800 dark:text-amber-200">
+                          Lưu ý thay đổi quy trình: dịch vụ này hiện yêu cầu đặt
+                          cọc trước ({formatVndCurrency(fresh.depositVnd)}) và
+                          giữ chỗ 10 phút ở trạng thái Chờ thanh toán.
+                        </p>
+                      )}
+                      {oldHadDeposit && !newHasDeposit && (
+                        <p className="font-medium text-emerald-700 dark:text-emerald-300">
+                          Lưu ý thay đổi quy trình: dịch vụ này hiện không còn
+                          yêu cầu đặt cọc trước và sẽ chuyển thẳng sang trạng
+                          thái Chờ xác nhận sau khi đặt.
+                        </p>
+                      )}
+
+                      {durationChanged && (
+                        <Alert variant="destructive" role="alert">
+                          <AlertCircle className="size-4" aria-hidden="true" />
+                          <AlertDescription className="text-xs">
+                            Thời lượng dịch vụ đã thay đổi từ{' '}
+                            {priceChange.oldSlotMinutes} phút sang{' '}
+                            {fresh.slotMinutes} phút. Vui lòng chọn lại khung
+                            giờ phù hợp với thời lượng mới.
+                          </AlertDescription>
+                        </Alert>
+                      )}
+
+                      {!paymentAllowed && (
+                        <Alert variant="destructive" role="alert">
+                          <AlertCircle className="size-4" aria-hidden="true" />
+                          <AlertDescription className="text-xs">
+                            Cổng thanh toán đặt cọc hiện chưa được kích hoạt nên
+                            không thể tiếp tục với mức đặt cọc mới này. Vui lòng
+                            hủy hoặc chọn dịch vụ không yêu cầu cọc.
+                          </AlertDescription>
+                        </Alert>
+                      )}
+
+                      {!durationChanged && paymentAllowed && (
+                        <label className="flex items-start gap-2 rounded-md border bg-background p-2.5 leading-relaxed">
+                          <input
+                            id="checkout-price-reconfirm"
+                            type="checkbox"
+                            checked={priceChange.reconfirmed}
+                            onChange={(e) =>
+                              setPriceChange((prev) =>
+                                prev
+                                  ? { ...prev, reconfirmed: e.target.checked }
+                                  : null,
+                              )
+                            }
+                            className="mt-0.5 size-4 rounded border"
+                          />
+                          <span>
+                            Tôi đã xem và đồng ý với mức giá mới (
+                            <strong>{formatVndCurrency(fresh.priceVnd)}</strong>
+                            ) và tiền đặt cọc mới (
+                            <strong>
+                              {formatVndCurrency(fresh.depositVnd)}
+                            </strong>
+                            ) để gửi yêu cầu đặt lịch mới.
+                          </span>
+                        </label>
+                      )}
+
+                      <div className="flex flex-wrap items-center gap-2 pt-1">
+                        {durationChanged ? (
+                          <Button
+                            type="button"
+                            size="sm"
+                            onClick={handleReselectSlotForUpdatedDuration}
+                          >
+                            Chọn lại khung giờ ({fresh.slotMinutes} phút)
+                          </Button>
+                        ) : (
+                          <Button
+                            type="button"
+                            size="sm"
+                            disabled={
+                              submitting ||
+                              !priceChange.reconfirmed ||
+                              !paymentAllowed
+                            }
+                            onClick={() => void handleConfirmUpdatedPrice()}
+                          >
+                            {submitting
+                              ? 'Đang tạo yêu cầu đặt lịch mới...'
+                              : 'Xác nhận giá mới & tiếp tục đặt lịch'}
+                          </Button>
+                        )}
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          disabled={submitting}
+                          onClick={handleDeclinePriceChange}
+                        >
+                          Hủy & chọn dịch vụ khác
+                        </Button>
+                      </div>
+                    </div>
+                  )
+                })()
+              ) : null}
+            </Card>
           )}
 
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
@@ -1117,6 +1522,7 @@ function ServiceBookingWorkspace() {
                 type="submit"
                 disabled={
                   submitting ||
+                  Boolean(priceChange) ||
                   !canSubmitDepositCheckout(
                     isCheckoutEnabled,
                     isPaymentEnabled,

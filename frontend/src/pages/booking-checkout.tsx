@@ -24,6 +24,7 @@ import {
   type CheckoutSnapshot,
 } from '@/checkout/model'
 import { useHoldCountdown } from '@/checkout/use-hold-countdown'
+import { canReadExistingCheckout, isFinanceEnabled } from '@/finance/model'
 import { isPaymentEnabled, paymentGateway } from '@/payment/gateway'
 import {
   acknowledgePendingPriceAck,
@@ -40,6 +41,12 @@ import {
   formatVnTimeRange,
   fromUtcIsoToVnParts,
 } from '@/schedule/model'
+
+const canReadCheckout = canReadExistingCheckout(
+  isCheckoutEnabled,
+  isPaymentEnabled,
+  isFinanceEnabled,
+)
 
 export default function BookingCheckoutPage() {
   const { version } = useAuth()
@@ -113,7 +120,7 @@ function BookingCheckoutWorkspace({
       expiryCheck?: boolean
       knownPaymentId?: string
     } = {}) => {
-      if (!isCheckoutEnabled) return
+      if (!canReadCheckout) return
       controllerRef.current?.abort()
       const controller = new AbortController()
       controllerRef.current = controller
@@ -167,7 +174,7 @@ function BookingCheckoutWorkspace({
 
   // Always recover checkout snapshot via GET on reload or return URL (never re-POST!)
   useEffect(() => {
-    if (!isCheckoutEnabled) return
+    if (!canReadCheckout) return
     if (initialSnapshot && !hasReturnParams) return
     const controller = new AbortController()
     controllerRef.current = controller
@@ -193,7 +200,7 @@ function BookingCheckoutWorkspace({
 
   // Load atomic backend-created PaymentOrder for positive-deposit checkouts (GET only; never creates orders!)
   const needsPayment = Boolean(
-    isCheckoutEnabled &&
+    canReadCheckout &&
     isPaymentEnabled &&
     snapshot &&
     hasDeposit(snapshot.depositVnd),
@@ -284,7 +291,7 @@ function BookingCheckoutWorkspace({
     onPoll: pollPayment,
   })
 
-  if (!isCheckoutEnabled) {
+  if (!canReadCheckout) {
     return (
       <Card className="space-y-4 p-6">
         <h1 className="text-xl font-semibold">

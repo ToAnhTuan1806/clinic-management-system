@@ -178,12 +178,14 @@ export function createCheckoutApi(client: AxiosInstance): CheckoutGateway {
         if (Object.keys(errors).length > 0) {
           throw new CheckoutError('VALIDATION_FAILED', 400)
         }
-        // Strictly frozen payload: never send doctorId, endAt, priceVnd, depositVnd, status, holdExpiresAt, or financialOwnerUserId.
+        // Strictly frozen S4-07 payload: never send doctorId, endAt, priceVnd, depositVnd, status, holdExpiresAt, or financialOwnerUserId.
         const payload: Record<string, string> = {
           medicalServiceId: input.medicalServiceId,
           scheduleId: input.scheduleId,
           startAt: input.startAt,
           requestKey: input.requestKey.trim(),
+          expectedPriceVnd: input.expectedPriceVnd,
+          expectedDepositVnd: input.expectedDepositVnd,
         }
         const trimmedReason = input.reason?.trim()
         if (trimmedReason) payload.reason = trimmedReason
