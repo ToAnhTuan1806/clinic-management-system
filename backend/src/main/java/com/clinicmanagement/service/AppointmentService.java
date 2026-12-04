@@ -45,6 +45,7 @@ public class AppointmentService {
     private final com.clinicmanagement.config.CheckoutConfiguration checkout;
     private final HoldExpirationService holds;
     private final java.time.Clock clock;
+    private final FinancialService financial;
     private final org.springframework.transaction.support.TransactionTemplate bookingTransaction;
     private final SecureRandom random = new SecureRandom();
 
@@ -54,7 +55,7 @@ public class AppointmentService {
                               PatientRepository patientRepository,
                               UserRepository userRepository,
                               EntityManager entityManager, NotificationService notifications,
-                              AuditLogService auditLogs, com.clinicmanagement.config.CheckoutConfiguration checkout, HoldExpirationService holds, java.time.Clock clock, org.springframework.transaction.PlatformTransactionManager tm) {
+                              AuditLogService auditLogs, com.clinicmanagement.config.CheckoutConfiguration checkout, HoldExpirationService holds, java.time.Clock clock, org.springframework.transaction.PlatformTransactionManager tm,FinancialService financial) {
         this.appointmentRepository = appointmentRepository;
         this.scheduleRepository = scheduleRepository;
         this.doctorRepository = doctorRepository;
@@ -64,6 +65,7 @@ public class AppointmentService {
         this.notifications = notifications;
         this.auditLogs = auditLogs;
         this.checkout=checkout; this.holds=holds; this.clock=clock;
+        this.financial=financial;
         bookingTransaction=new org.springframework.transaction.support.TransactionTemplate(tm);
         bookingTransaction.setIsolationLevel(org.springframework.transaction.TransactionDefinition.ISOLATION_READ_COMMITTED);
     }
@@ -322,7 +324,7 @@ public class AppointmentService {
         if (startAt == null) {
             throw new ManagementException(HttpStatus.BAD_REQUEST, "VALIDATION_FAILED", "Start time is required.");
         }
-        if (!startAt.isAfter(Instant.now())) {
+        if (!startAt.isAfter(clock.instant())) {
             throw new ManagementException(HttpStatus.BAD_REQUEST, "VALIDATION_FAILED", "Appointment start time must be in the future.");
         }
 
@@ -337,11 +339,11 @@ public class AppointmentService {
         entityManager.refresh(appointment);
 
         if (actor.role() == Role.PATIENT) {
-            if(appointment.isServiceBooking() && !actor.id().equals(appointment.getFinancialOwnerUserId())) throw ManagementException.missing();
-            Patient actorPatient = patientRepository.findByUserId(actor.id())
-                    .orElseThrow(() -> new ManagementException(HttpStatus.NOT_FOUND, "RESOURCE_NOT_FOUND", "No linked patient profile found for patient user."));
-            if (appointment.getPatient().getUser() == null || !appointment.getPatient().getUser().getId().equals(actor.id())) {
-                throw ManagementException.missing();
+            if (appointment.isServiceBooking()) {
+                if (!actor.id().equals(appointment.getFinancialOwnerUserId())) throw ManagementException.missing();
+            } else {
+                patientRepository.findByUserId(actor.id()).orElseThrow(ManagementException::missing);
+                if (appointment.getPatient().getUser() == null || !appointment.getPatient().getUser().getId().equals(actor.id())) throw ManagementException.missing();
             }
             if (!appointment.getPatient().isActive()) {
                 throw new ManagementException(HttpStatus.CONFLICT, "PATIENT_INACTIVE", "Patient profile is inactive.");
@@ -353,13 +355,15 @@ public class AppointmentService {
                     "Appointment version mismatch. Expected: " + request.expectedVersion() + ", actual: " + appointment.getVersion());
         }
 
+        if(appointment.isServiceBooking() && (clock.instant().isAfter(appointment.getRefundAnchorStartAt().minusSeconds(7200)) || startAt.isBefore(clock.instant().plusSeconds(7200))))
+            throw ManagementException.conflict("INVALID_STATE_TRANSITION","Rescheduling requires at least two hours before the refund anchor and new slot.");
         requireNoPaymentHold(appointment);
         if (appointment.getStatus() != AppointmentStatus.PENDING && appointment.getStatus() != AppointmentStatus.CONFIRMED) {
             throw new ManagementException(HttpStatus.CONFLICT, "INVALID_STATE_TRANSITION",
                     "Only PENDING or CONFIRMED appointments can be rescheduled. Current status: " + appointment.getStatus());
         }
 
-        if (!appointment.getStartAt().isAfter(Instant.now())) {
+        if (!appointment.getStartAt().isAfter(clock.instant())) {
             throw new ManagementException(HttpStatus.CONFLICT, "INVALID_STATE_TRANSITION",
                     "Cannot reschedule an appointment that has already started or passed.");
         }
@@ -423,6 +427,7 @@ public class AppointmentService {
         }
         User previousDoctor = freshAppointment.getDoctor().getUser();
         freshAppointment.reschedule(actorUser, freshSchedule, startAt, calculatedEndAt);
+        if(freshAppointment.isServiceBooking()) freshAppointment.preserveRefundAnchor(startAt,clock.instant());
 
         try {
             Appointment saved = appointmentRepository.saveAndFlush(freshAppointment);
@@ -464,6 +469,7 @@ public class AppointmentService {
 
         Appointment appointment = appointmentRepository.findById(appointmentId)
                 .orElseThrow(ManagementException::missing);
+        if(appointment.isServiceBooking()) return financial.cancel(actor,appointmentId,request);
         lockAppointmentParents(appointment.getPatient().getId(), appointment.getDoctor().getId(), actor.id());
         entityManager.refresh(appointment);
 
@@ -674,7 +680,7 @@ public class AppointmentService {
                     "Only CONFIRMED appointments can be marked as NO_SHOW. Current status: " + fresh.getStatus());
         }
 
-        if (!Instant.now().isAfter(fresh.getEndAt())) {
+        if (!clock.instant().isAfter(fresh.getEndAt())) {
             throw new ManagementException(HttpStatus.CONFLICT, "INVALID_STATE_TRANSITION",
                     "Cannot mark appointment as NO_SHOW before the appointment slot has ended.");
         }
@@ -682,7 +688,7 @@ public class AppointmentService {
         User actorUser = userRepository.findById(actor.id())
                 .orElseThrow(() -> new ManagementException(HttpStatus.NOT_FOUND, "RESOURCE_NOT_FOUND", "User not found."));
 
-        fresh.markNoShow(actorUser);
+        fresh.markNoShow(actorUser,clock.instant());
 
         try {
             Appointment saved = appointmentRepository.saveAndFlush(fresh);

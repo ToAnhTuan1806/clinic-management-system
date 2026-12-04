@@ -43,7 +43,7 @@ class MySqlD11UpgradeApiTest extends TestSecurityProperties {
         String url = System.getenv("D11_API_UPGRADE_URL");
         MySqlTestDatabase.requireIsolatedUrl(url);
         registry.add("spring.datasource.url", () -> url);
-        registry.add("spring.flyway.target", () -> "16");
+        registry.add("spring.flyway.target", () -> "18");
     }
 
     @TestConfiguration(proxyBeanMethods = false)
@@ -74,7 +74,11 @@ class MySqlD11UpgradeApiTest extends TestSecurityProperties {
                 assertThat(db.queryForObject("SELECT COUNT(*) FROM prescriptions", Long.class)).isZero();
                 assertThat(db.queryForObject("SELECT COUNT(*) FROM prescription_items", Long.class)).isZero();
                 assertThat(db.queryForObject("SELECT COUNT(*) FROM notifications", Long.class)).isZero();
-                assertThat(migration.migrate().migrationsExecuted).isEqualTo(4);
+                var v16 = Flyway.configure().configuration(migration.getConfiguration()).target("16").load();
+                assertThat(v16.migrate().migrationsExecuted).isEqualTo(4);
+                assertThat(v16.validateWithResult().validationSuccessful).isTrue();
+                assertThat(v16.info().applied()).hasSize(16);
+                assertThat(migration.migrate().migrationsExecuted).isEqualTo(2);
                 assertThat(db.queryForList("SELECT * FROM medical_records ORDER BY id")).isEqualTo(recordsAfterV10);
                 assertThat(db.queryForObject("SELECT COUNT(*) FROM prescriptions", Long.class)).isZero();
                 assertThat(db.queryForObject("SELECT COUNT(*) FROM prescription_items", Long.class)).isZero();
@@ -86,7 +90,7 @@ class MySqlD11UpgradeApiTest extends TestSecurityProperties {
     @Test
     void backfilledD10RecordsAreVisibleButNewCompletionsNeedRelease() throws Exception {
         assertThat(flyway.validateWithResult().validationSuccessful).isTrue();
-        assertThat(flyway.info().applied()).hasSize(16);
+        assertThat(flyway.info().applied()).hasSize(18);
         String patient = token(3L);
         String doctor = token(2L);
         String otherDoctor = token(1L);

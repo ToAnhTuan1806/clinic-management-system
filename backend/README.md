@@ -224,3 +224,29 @@ Verification from repository root:
 ```powershell
 python database/qa/validate_s4_01b.py --task-id S4-05-A --cleanup
 ```
+
+## S4-06-A — Refund / billing / financial reports
+
+V18 adds durable refunds, internal bills and receipt allocations. See the
+[financial API and DTOs](../docs/API_CONTRACT.md#s4-06-a--refund-internal-billing-and-financial-reporting)
+and [schema/invariants](../docs/database/DATABASE_DESIGN.md#s4-06-a--v18-refund-and-billing-infrastructure).
+No extra dependency or live payment setting is required. Existing S4-05 payment DTO/reconciliation stays.
+
+SERVICE cancellation must submit the current quote amounts/type and expectedVersion. S4-V1 uses the
+earliest refund anchor (100% ≥24h, floor 50% ≥2h, 0% <2h/NO_SHOW; clinic 100%). Cancellation reserves
+refund money atomically. ADMIN verifies a transfer externally before recording completion; unknown
+outcome moves to REVIEW and keeps the reservation, never instructing an automatic repeat transfer.
+PAID remains PAID. Issued internal bills freeze snapshots and allocate only available deposit; staff
+collects positive remaining balance with CASH/BANK_MANUAL (bank reference required). No tax invoice claim.
+
+ADMIN reports distinguish period receipt/refund cash flow and issued revenue from current balances,
+using Asia/Ho_Chi_Minh dates and arbitrary precision aggregates. Production excludes MOCK money.
+No new notification types; all financial mutations are audited. Financial DOCTOR access is denied.
+
+```powershell
+python database/qa/validate_s4_01b.py --task-id S4-06-A --cleanup
+```
+
+The runner uses the approved dependency-429-only Gradle retry helper. Targeted suites:
+FinancialHttpTest, RefundPolicyTest, FinancialReportServiceTest, MySqlFinancialTest, MySqlMigrationTest.
+Live payOS / production acceptance and PAYFINAL01/PAYFINAL02 remain PENDING; S4-07 is out of scope.

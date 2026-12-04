@@ -1929,3 +1929,148 @@ write returns an error, not a successful ACK. No mock settlement HTTP endpoint e
 Provider transport failures are durable UNKNOWN/FAILED operations, not a synchronous GET failure;
 PAYMENT_PROVIDER_UNAVAILABLE is reserved for synchronous provider unavailability. Other errors reuse
 VALIDATION_FAILED, ACCESS_DENIED, RESOURCE_NOT_FOUND, VERSION_CONFLICT and existing conventions.
+
+## S4-06-A — Refund, internal billing and financial reporting
+
+Backend/DB development/QA implementation supersedes the earlier S4-05 deferral of these APIs.
+Base `/api/v1`, existing ApiResponse/Problem Details envelopes. IDs and nonnegative VND amounts are
+canonical decimal **strings**, individual amounts fit signed BIGINT; aggregates use arbitrary precision.
+`netCashFlowVnd` alone may be negative. Versions/counts/percentages are JSON integers; nullable fields
+remain present. Timestamps are UTC ISO 8601. DOCTOR cannot read these financial resources.
+
+| Method / route | Authorization / request |
+| --- | --- |
+| GET `/appointments/{id}/cancellation-preview` | PATIENT snapshot owner / RECEPTIONIST; optional `cancellationType=PATIENT_REQUEST` or `CLINIC_INITIATED` (staff only) |
+| GET `/appointments/{id}/refunds` | ADMIN, RECEPTIONIST, snapshot owner PATIENT; array |
+| GET `/refunds`, GET `/refunds/{id}` | Same read roles; list filters `status`, positive `appointmentId` |
+| POST `/receipts/{id}/refunds` | ADMIN; `{amountVnd,reason,requestKey}`; verified unallocated REVIEW money only |
+| POST `/refunds/{id}/approval` | ADMIN; `{expectedVersion}` |
+| POST `/refunds/{id}/review` | ADMIN; `{expectedVersion,reason:"TRANSFER_RESULT_UNKNOWN"}` |
+| POST `/refunds/{id}/completion` | ADMIN; `{expectedVersion,transferReference,requestKey}` |
+| GET `/appointments/{id}/bill` | ADMIN, RECEPTIONIST, snapshot owner PATIENT |
+| POST `/appointments/{id}/bill` | ADMIN / RECEPTIONIST; `{requestKey}` |
+| POST `/appointments/{id}/bill/issuance` | ADMIN / RECEPTIONIST; `{expectedVersion}` |
+| GET `/bills`, GET `/bills/{id}` | ADMIN, RECEPTIONIST, snapshot owner PATIENT; list filters `status`, `settlementStatus`, positive `appointmentId` |
+| GET `/bills/{id}/receipts`, GET `/receipts/{id}` | Same read roles; bill receipts array ordered createdAt DESC, id DESC |
+| POST `/bills/{id}/receipts` | ADMIN / RECEPTIONIST; `{amountVnd,method,reference?,requestKey,expectedVersion}` |
+| GET `/reports/financial` | ADMIN; optional inclusive `from` / `to` ISO dates |
+
+Lists use PageResponse, page=0, size=20 (1–100), createdAt DESC, id DESC. Patient lists are ownership-filtered;
+foreign-owner detail/appointment resources return 404 RESOURCE_NOT_FOUND. Ownership uses the immutable
+SERVICE financial owner, including after patient relinking. Unmatched receipt/refund details are staff-only.
+Creation returns 201 + Location, identical requestKey replay 200; changed payload returns 409
+IDEMPOTENCY_CONFLICT. Keys are nonblank, max 64 characters, scoped to the acting user and operation.
+Completion replay returns 200 with the original completion time/version. References are max 128 characters,
+start alphanumeric, followed by alphanumeric or `._:/-`; no bank-account or raw transfer payload is accepted.
+
+DTO fields inside `data` (no provider credentials, transfer reference or bank PII):
+
+- **CancellationPreviewResponse (13):** appointmentId, appointmentStatus, appointmentVersion, cancellationType, policyVersion,
+  refundAnchorStartAt, serverNow, eligibleDepositVnd, refundPercent, refundAmountVnd, retainedAmountVnd,
+  canCancel, blockedReason.
+- **RefundResponse (14):** id, receiptId, appointmentId, paymentId, amountVnd, status, reason, policyVersion,
+  reviewReason, requestedAt, approvedAt, completedAt, createdAt, version.
+- **BillResponse (13):** id, appointmentId, billCode, status, chargeType, serviceName, amountVnd, allocatedVnd,
+  outstandingVnd, settlementStatus, issuedAt, createdAt, version.
+- **ReceiptResponse (10):** id, billId, appointmentId, paymentId, method, amountVnd, allocatedVnd, refundedVnd,
+  receivedAt, createdAt. `refundedVnd` counts COMPLETED refunds only; reservations are separate refund state.
+
+**S4-V1 policy:** patient cancellation at least 24h before refundAnchorStartAt refunds 100%; at least 2h
+and less than 24h refunds 50% (floor integer VND); less than 2h / NO_SHOW refunds 0%. Clinic-initiated
+cancellation refunds 100%. Only exact, verified APPLIED provider deposit is eligible, capped by the
+deposit snapshot. Unpaid/zero-deposit appointments have zero entitlement. Late/wrong/extra receipts
+stay REVIEW and may be refunded separately with LATE_PAYMENT / AMOUNT_MISMATCH / OVERPAYMENT,
+without patient-cancellation percentage. No cancelled appointment is revived and PAID is never downgraded.
+
+Existing POST `/appointments/{id}/cancellation` for SERVICE now requires
+`{reason,expectedVersion,cancellationType,expectedRefundAmountVnd,expectedRetainedAmountVnd}`.
+Server rechecks version then quote after locks: stale quote → 409 REFUND_PREVIEW_CHANGED; stale version
+→ VERSION_CONFLICT. Cancellation, entitlement/retained snapshots, REQUESTED refund reservations and
+existing cancellation audit/notification commit atomically. Legacy cancellation retains its old body.
+Existing PATCH `/appointments/{id}/slot` preserves doctor/service/duration/owner/price/deposit/payment;
+both anchor and new slot must be at least 2h away. Anchor only decreases when moving earlier, preventing
+extension of refund eligibility. No second cancellation path bypasses these checks.
+
+Refund states: REQUESTED → APPROVED → COMPLETED, or APPROVED → REVIEW → COMPLETED. Approval has
+no cash-flow effect. ADMIN performs and verifies a transfer externally, then records completion once.
+Unknown transfer outcome retains the entire reservation in REVIEW: verify the existing transfer before
+completion; never automatically repeat a transfer. Manual requests cannot refund APPLIED deposits,
+allocated money or exceed receipt availability. All financial mutations are audited; no new notification
+type is introduced. Existing `/payment-reconciliation` and payment DTO remain unchanged; its historical
+REVIEW evidence is not a count of unresolved funds (use financial report balances).
+
+Internal bills: one per terminal SERVICE appointment. COMPLETED uses price snapshot (`SERVICE`),
+CANCELLED uses frozen retained eligible deposit (`CANCELLATION_FEE`), NO_SHOW uses eligible deposit
+(`NO_SHOW_FEE`). Historical cancellations without S4-06 financial snapshots are conservatively ineligible;
+legacy appointments without financial snapshots cannot be billed. DRAFT derives server-side values;
+issuance rechecks eligibility and freezes the snapshot, allocating only available APPLIED deposits.
+ISSUED is immutable; settlement derives from allocations. Zero-value ISSUED is PAID without a fake receipt.
+CASH / BANK_MANUAL collects only positive outstanding balance of an ISSUED bill, atomically with its
+allocation and bill version increment. BANK_MANUAL requires reference. Provider receipt identities remain
+immutable. Allocation + each reserved/completed refund counted exactly once must never exceed a receipt;
+bill allocations never exceed bill amount. No medication, insurance, discount, tax or official e-invoice.
+
+Report response fields: `from,to,timezone,asOf,summary,daily,byService`.
+`timezone="Asia/Ho_Chi_Minh"`; UTC half-open date boundaries, max 366 inclusive days, defaults to the
+current Vietnamese month. Daily series includes zero days. A consistent read snapshot separates:
+
+- Period flows: summary grossReceivedVnd by receipt receivedAt; completedRefundVnd by completedAt;
+  netCashFlowVnd = received − completed refunds. Allocation never creates another cash flow.
+- Period revenue: serviceRevenueVnd / cancellationFeeVnd / noShowFeeVnd by ISSUED bill issuedAt.
+- Current balances at asOf, regardless of requested period: heldDepositVnd (unallocated APPLIED provider
+  deposits after refund reservation/completion), pendingRefundVnd (REQUESTED/APPROVED/REVIEW), outstandingVnd
+  (ISSUED bills less allocations), reconciliationVnd (unallocated/unreserved REVIEW receipt money),
+  completedUnbilledCount (COMPLETED SERVICE without an ISSUED bill).
+- `daily[]`: date, receivedVnd, refundedVnd, netCashFlowVnd, serviceRevenueVnd.
+- `byService[]`: medicalServiceId, serviceName, serviceRevenueVnd, billCount; grouped by immutable service
+  ID/name snapshot for period SERVICE revenue, so renaming a service does not rewrite historical groups.
+
+MOCK money is included only in explicit dev/qa/test/mysql-integration profiles; production excludes it.
+Reports contain no patient/clinical PII. Additional 409 codes: REFUND_AMOUNT_EXCEEDED, REFUND_NOT_ELIGIBLE,
+REFUND_INVALID_STATE, REFUND_REFERENCE_EXISTS, BILL_ALREADY_EXISTS, BILL_NOT_ELIGIBLE, BILL_ALREADY_ISSUED,
+BILL_NOT_ISSUED, RECEIPT_AMOUNT_EXCEEDED, RECEIPT_REFERENCE_EXISTS, FINANCIAL_ALLOCATION_CONFLICT.
+Live payOS / Production Acceptance remain **PENDING**; S4-07 is not implemented by this package.
+
+### Receipt refund eligibility (S4-06-A contract completion)
+
+GET `/api/v1/receipts/{id}/refund-eligibility` is **ADMIN only**. Other authenticated roles receive
+403 ACCESS_DENIED; anonymous follows existing 401 authentication conventions. Missing receipt returns
+404 RESOURCE_NOT_FOUND. Existing receipt returns 200, including a blocked result. ReceiptDto keeps its
+original 10 fields; this endpoint returns a separate DTO with exactly **8 fields**:
+
+```json
+{"data":{"receiptId":"301","amountVnd":"100000","allocatedVnd":"20000","reservedRefundVnd":"30000","completedRefundVnd":"10000","refundableVnd":"40000","canRefund":true,"blockedReason":null}}
+```
+
+IDs/money are canonical decimal strings. Exact arithmetic uses BigInteger. `reservedRefundVnd` counts
+REQUESTED, APPROVED and REVIEW only; `completedRefundVnd` counts COMPLETED only. Available balance is
+amount − allocated − reserved − completed. A completed refund is never counted again as a reservation.
+
+`refundableVnd` is the authoritative maximum for **POST `/receipts/{id}/refunds`**, after eligibility rules;
+it is not automatically the available balance or an appointment's cancellation entitlement. Only persisted,
+independently verified MOCK/PAYOS receipts in reconciliation REVIEW qualify for this manual workflow,
+including verified late/wrong/extra or unmatched money. Pending/unverified webhook evidence is not a receipt.
+Existing receipt provenance/financial ownership is retained; no association or ownership is reassigned.
+APPLIED deposits remain governed by S4-V1 cancellation and its automatic reservations, so even a positive
+retained available balance is not manually refundable. CASH/BANK_MANUAL receipts do not qualify here.
+Allocations and all prior reservations/completions reduce the eligible amount without changing policy.
+
+Supported normalized `blockedReason` values (in precedence order):
+
+| Code | Meaning |
+| --- | --- |
+| FINANCIAL_ALLOCATION_CONFLICT | Allocations plus refund usage exceed receipt amount; manual refund is blocked |
+| REFUND_NOT_ELIGIBLE | Receipt provenance/reconciliation or policy excludes manual refund, including APPLIED deposits and manual receipts |
+| REFUND_AMOUNT_EXCEEDED | Eligible receipt has no remaining available balance |
+
+Blocked results have `refundableVnd="0"`, `canRefund=false` and a non-null blockedReason. Eligible results
+have a positive refundableVnd, canRefund=true and blockedReason=null. No bank fields, transfer reference,
+credentials or clinical information are exposed.
+
+GET uses one read-only consistent snapshot and creates no reservation, audit, receipt, refund or payout.
+It does not guarantee funds will remain available. GET and POST share the same eligibility calculation;
+POST still obtains canonical financial locks, checks requestKey replay and allowed reason, then revalidates
+the current eligibility inside its transaction. An amount exceeding current eligibility receives 409
+REFUND_AMOUNT_EXCEEDED; policy/provenance and conservation conflicts use the corresponding codes above.
+POST never silently reduces the requested amount. Identical valid requestKey replay retains its existing
+behavior even after the original request has consumed availability.

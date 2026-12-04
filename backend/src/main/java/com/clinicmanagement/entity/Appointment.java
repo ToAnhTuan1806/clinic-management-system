@@ -119,7 +119,11 @@ public class Appointment {
     @Column(name="deposit_snapshot_vnd",updatable=false) private Long depositSnapshotVnd;
     @Column(name="slot_minutes_snapshot",updatable=false) private Short slotMinutesSnapshot;
     @Column(name="refund_policy_version",length=32,updatable=false) private String refundPolicyVersion;
-    @Column(name="refund_anchor_start_at",updatable=false) private Instant refundAnchorStartAt;
+    @Column(name="refund_anchor_start_at") private Instant refundAnchorStartAt;
+    @Column(name="cancellation_type",length=24) private String cancellationType;
+    @Column(name="eligible_deposit_vnd") private Long eligibleDepositVnd;
+    @Column(name="refund_entitlement_vnd") private Long refundEntitlementVnd;
+    @Column(name="retained_deposit_vnd") private Long retainedDepositVnd;
     @Column(name="financial_owner_user_id",updatable=false) private Long financialOwnerUserId;
     @Column(name="hold_expires_at",updatable=false) private Instant holdExpiresAt;
     @Transient private Instant checkoutMutationTime;
@@ -149,6 +153,18 @@ public class Appointment {
     public Short getSlotMinutesSnapshot() { return slotMinutesSnapshot; }
     public String getRefundPolicyVersion() { return refundPolicyVersion; }
     public Instant getRefundAnchorStartAt() { return refundAnchorStartAt; }
+    public String getCancellationType() { return cancellationType; }
+    public Long getEligibleDepositVnd() { return eligibleDepositVnd; }
+    public Long getRefundEntitlementVnd() { return refundEntitlementVnd; }
+    public Long getRetainedDepositVnd() { return retainedDepositVnd; }
+    public void freezeCancellation(String type,long eligible,long refund,long retained) {
+        if(cancellationType!=null) throw new IllegalStateException("Cancellation snapshot already exists.");
+        cancellationType=type;eligibleDepositVnd=eligible;refundEntitlementVnd=refund;retainedDepositVnd=retained;
+    }
+    public void preserveRefundAnchor(Instant start,Instant now) {
+        if(isServiceBooking() && start.isBefore(refundAnchorStartAt)) refundAnchorStartAt=start;
+        rescheduledAt=now;checkoutMutationTime=now;
+    }
     public Long getFinancialOwnerUserId() { return financialOwnerUserId; }
     public Instant getHoldExpiresAt() { return holdExpiresAt; }
     public void cancelCheckout(User actor,String reason,Instant now) {
@@ -373,11 +389,14 @@ public class Appointment {
         this.updatedAt = Instant.now();
     }
 
-    public void markNoShow(User actor) {
+    public void markNoShow(User actor) { markNoShow(actor,Instant.now()); }
+
+    public void markNoShow(User actor,Instant now) {
         this.status = AppointmentStatus.NO_SHOW;
-        this.noShowAt = Instant.now();
+        this.noShowAt = now;
         this.noShowBy = actor;
-        this.updatedAt = Instant.now();
+        this.updatedAt = now;
+        this.checkoutMutationTime = now;
     }
 
     public void startExamination() {

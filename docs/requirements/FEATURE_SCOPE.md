@@ -277,3 +277,19 @@ Mock is explicit DEV/QA/test only, uses synthetic non-bank QR text and no public
 Live payment defaults disabled. SDK/stub and isolated database tests do not constitute real bank or payOS
 acceptance. Live payOS Acceptance **PENDING**; Production Acceptance **PENDING**; Frontend integration and
 cross review require the assigned reviewer. Refund/Billing belong to S4-06 and are not implemented here.
+
+## S4-06-A — Refund, billing and financial reports (Backend/DB)
+
+Assigned extension implements V18 and the frozen S4-06 financial APIs: S4-V1 cancellation preview,
+atomic cancellation/refund reservation, anchor-safe rescheduling, ADMIN approval/manual verified transfer
+completion and REVIEW reservation; terminal SERVICE internal bills; immutable issuance, deposit allocation,
+CASH/BANK_MANUAL balance collection; ADMIN financial reports with Vietnamese date boundaries and exact
+money aggregation. This supersedes earlier refund/billing deferrals for this Backend/DB package only.
+
+Financial ownership remains the booking snapshot after relinking. Legacy appointments and historical
+cancellations without entitlement snapshots are not assigned fabricated charges/refunds. Reports separate
+period cash flows/revenue from current held/pending/outstanding/reconciliation balances; MOCK is QA-only.
+No automatic bank payout, official tax invoice, medication/insurance/discount/tax billing or S4-07 work.
+Frontend integration/cross review belongs to Trang2636. Live payOS Acceptance and Production Acceptance
+remain **PENDING**, including outstanding PAYFINAL01/PAYFINAL02 gates; automated evidence cannot close them.
+See [financial contract](../API_CONTRACT.md#s4-06-a--refund-internal-billing-and-financial-reporting).

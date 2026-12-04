@@ -33,7 +33,7 @@ class MySqlMigrationTest extends TestSecurityProperties {
         String url = System.getenv("S4_V14_UPGRADE_URL");
         MySqlTestDatabase.requireIsolatedUrl(url);
         registry.add("spring.datasource.url", () -> url);
-        registry.add("spring.flyway.target", () -> "17");
+        registry.add("spring.flyway.target", () -> "18");
     }
 
     @TestConfiguration(proxyBeanMethods = false)
@@ -123,10 +123,28 @@ class MySqlMigrationTest extends TestSecurityProperties {
                     """);
                 Map<String,List<Map<String,Object>>> atV16=new LinkedHashMap<>();
                 for(String table:atV15.keySet()) atV16.put(table,db.queryForList("SELECT * FROM "+table+" ORDER BY id"));
-                assertThat(migration.migrate().migrationsExecuted).isOne();
+                var v17 = Flyway.configure().configuration(migration.getConfiguration()).target("17").load();
+                assertThat(v17.migrate().migrationsExecuted).isOne();
                 for(var entry:atV16.entrySet()) assertThat(db.queryForList("SELECT * FROM "+entry.getKey()+" ORDER BY id")).as("V16 preserved: %s",entry.getKey()).isEqualTo(entry.getValue());
                 for(String table:List.of("payment_orders","cash_receipts","payment_webhook_events")) assertThat(db.queryForObject("SELECT COUNT(*) FROM "+table,Long.class)).isZero();
-                assertThat(migration.info().applied()).hasSize(17);
+                assertThat(v17.info().applied()).hasSize(17);
+                db.update("INSERT INTO payment_orders(appointment_id,provider,channel,order_code,amount_vnd,hold_expires_at,next_attempt_at,created_at,updated_at) SELECT id,'MOCK','synthetic-upgrade',123456,10000,hold_expires_at,created_at,created_at,updated_at FROM appointments WHERE appointment_code='S405-OLD-HOLD'");
+                db.update("INSERT INTO cash_receipts(provider,channel,transaction_reference,order_code,payment_link_id,payment_order_id,amount_vnd,transaction_at,reconciliation_status,review_reason,created_at) SELECT 'MOCK',channel,'synthetic-upgrade-receipt',order_code,'synthetic-link',id,10000,created_at,'REVIEW','LATE_PAYMENT',created_at FROM payment_orders");
+                Map<String,List<Map<String,Object>>> atV17=new LinkedHashMap<>();
+                for(String table:db.queryForList("SELECT table_name FROM information_schema.tables WHERE table_schema=DATABASE() AND table_type='BASE TABLE' AND table_name<>'flyway_schema_history'",String.class))
+                    atV17.put(table,db.queryForList("SELECT * FROM "+table+" ORDER BY id"));
+                assertThat(migration.migrate().migrationsExecuted).isOne();
+                for(var entry:atV17.entrySet()) {
+                    var actual=db.queryForList("SELECT * FROM "+entry.getKey()+" ORDER BY id");
+                    for(var row:actual) for(String column:List.copyOf(row.keySet()))
+                        if(!entry.getValue().isEmpty() && !entry.getValue().getFirst().containsKey(column)) {assertThat(row.get(column)).isNull();row.remove(column);}
+                    assertThat(actual).as("V17 preserved: %s",entry.getKey()).isEqualTo(entry.getValue());
+                }
+                for(String table:List.of("refunds","bills","receipt_allocations")) assertThat(db.queryForObject("SELECT COUNT(*) FROM "+table,Long.class)).isZero();
+                AuditLogSchemaTest.reject(()->db.update("INSERT INTO cash_receipts(provider,channel,transaction_reference,order_code,payment_link_id,amount_vnd,transaction_at,reconciliation_status,created_at) VALUES('MOCK','synthetic-upgrade','synthetic-upgrade-receipt',123456,'synthetic-link',1,UTC_TIMESTAMP(6),'REVIEW',UTC_TIMESTAMP(6))"),1062);
+                AuditLogSchemaTest.reject(()->db.update("UPDATE cash_receipts SET amount_vnd=0"),3819);
+                AuditLogSchemaTest.reject(()->db.update("DELETE FROM payment_orders"),1451);
+                assertThat(migration.info().applied()).hasSize(18);
                 assertThat(migration.validateWithResult().validationSuccessful).isTrue();
                 assertThat(migration.migrate().migrationsExecuted).isZero();
             };
@@ -134,7 +152,7 @@ class MySqlMigrationTest extends TestSecurityProperties {
     }
 
     @Test
-    void freshV1ThroughV17PreservesHistoricalCheckpoints() throws Exception {
+    void freshV1ThroughV18PreservesHistoricalCheckpoints() throws Exception {
         var fresh = AuditLogSchemaTest.flyway("S4_V14_FRESH_URL", "14");
         assertThat(fresh.info().applied()).as("Fresh database must be empty").isEmpty();
         assertThat(fresh.migrate().migrationsExecuted).isEqualTo(14);
@@ -155,15 +173,20 @@ class MySqlMigrationTest extends TestSecurityProperties {
         assertThat(v17.migrate().migrationsExecuted).isOne();
         assertThat(v17.validateWithResult().validationSuccessful).isTrue();
         assertThat(v17.info().applied()).hasSize(17);
-        assertThat(v17.info().current().getChecksum()).isEqualTo(flyway.info().current().getChecksum());
         assertThat(v17.migrate().migrationsExecuted).isZero();
+        var v18=Flyway.configure().configuration(fresh.getConfiguration()).target("18").load();
+        assertThat(v18.migrate().migrationsExecuted).isOne();
+        assertThat(v18.validateWithResult().validationSuccessful).isTrue();
+        assertThat(v18.info().applied()).hasSize(18);
+        assertThat(v18.info().current().getChecksum()).isEqualTo(flyway.info().current().getChecksum());
+        assertThat(v18.migrate().migrationsExecuted).isZero();
     }
 
     @Test
-    void upgradedV17StartsWithHibernateValidateAndEnforcesV14Constraints() throws Exception {
+    void upgradedV18StartsWithHibernateValidateAndEnforcesV14Constraints() throws Exception {
         assertThat(flyway.validateWithResult().validationSuccessful).isTrue();
-        assertThat(flyway.info().applied()).hasSize(17);
-        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("17");
+        assertThat(flyway.info().applied()).hasSize(18);
+        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("18");
         MySqlStartupTest.assertUserSchema(jdbc.getDataSource());
         assertConstraints(jdbc);
         assertThat(flyway.migrate().migrationsExecuted).isZero();

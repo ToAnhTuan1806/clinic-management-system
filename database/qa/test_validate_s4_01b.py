@@ -54,7 +54,7 @@ class RunnerTest(unittest.TestCase):
                 code = 1
             elif args[:2] == ['docker', 'stop'] and failure in ('cleanup', 'test-and-cleanup'):
                 code = 1
-            elif args[0] in ('cmd', 'sh'):
+            elif any(str(arg).endswith('gradle_retry.py') for arg in args):
                 if failure == 'interrupt':
                     raise KeyboardInterrupt()
                 secrets.update((kwargs['env']['DB_PASSWORD'], kwargs['env']['MYSQL_ROOT_PASSWORD']))
@@ -93,7 +93,7 @@ class RunnerTest(unittest.TestCase):
             with self.subTest(stress=stress):
                 calls, evidence, error = self.exercise(concurrency_only=stress)
                 self.assertIsNone(error)
-                gradle = [args for args in calls if args[0] in ('cmd', 'sh')]
+                gradle = [args for args in calls if any(str(arg).endswith('gradle_retry.py') for arg in args)]
                 self.assertEqual(len(gradle), 3)
                 self.assertEqual(sum('--tests' in args for args in gradle), 3 if stress else 0)
                 self.assertEqual(evidence['status'], 'PASS')
@@ -103,7 +103,7 @@ class RunnerTest(unittest.TestCase):
     def test_ci_runs_full_mysql_once_then_removes_only_owned_resources(self):
         calls, evidence, error = self.exercise(mysql_only=True, cleanup=True)
         self.assertIsNone(error)
-        gradle = [args for args in calls if args[0] in ('cmd', 'sh')]
+        gradle = [args for args in calls if any(str(arg).endswith('gradle_retry.py') for arg in args)]
         self.assertEqual(len(gradle), 1)
         self.assertIn('mysqlTest', gradle[0])
         self.assertNotIn('--tests', gradle[0])
@@ -115,7 +115,7 @@ class RunnerTest(unittest.TestCase):
         classes = ['com.clinicmanagement.MySqlPaymentTest', 'com.clinicmanagement.MySqlMigrationTest']
         calls, evidence, error = self.exercise(mysql_only=True, cleanup=True, test_classes=classes)
         self.assertIsNone(error)
-        gradle = next(args for args in calls if args[0] in ('cmd', 'sh'))
+        gradle = next(args for args in calls if any(str(arg).endswith('gradle_retry.py') for arg in args))
         self.assertEqual(gradle[-4:], ['--tests', classes[0], '--tests', classes[1]])
         self.assertTrue(evidence['container_removed'] and evidence['volume_removed'])
         with patch.object(runner.subprocess, 'run') as command:
