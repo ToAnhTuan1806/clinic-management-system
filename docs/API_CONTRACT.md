@@ -1,4 +1,4 @@
-# API Contract — ClinicOS (FR-01–FR-14, FIX-01–FIX-07D)
+# API Contract — ClinicOS (FR-01–FR-14 và FR-16 Backend)
 
 Đồng bộ FIX-07C/D theo source tích hợp (`a5aceac2d878de5ba22539144232136434eaa3a8`).
 `IMPLEMENTED` là có source; `VERIFIED` phải gắn với lần kiểm thử và môi trường cụ thể;
@@ -1695,9 +1695,9 @@ PENDING PRODUCTION VERIFICATION / bàn giao FIX-08 hoặc release gate: producti
 Google OAuth thật qua Nginx; direct browser storage inspection MG12; historical LOCAL auto-link inventory.
 Limiter theo instance, capacity fail-closed và local-process trust boundary là giới hạn thiết kế.
 Refresh/revoke, correction hồ sơ hoàn tất, retention/export cần task/phê duyệt riêng.
-FR-15 QR Payment PLANNED; FR-16–FR-26 chưa phê duyệt/triển khai.
+FR-16 Backend catalog được triển khai tại S4-03 (contract bên dưới). FR-15/17/18 đã duyệt thiết kế, chưa triển khai; FR-19–FR-26 chưa được phê duyệt/triển khai.
 
-Schema và inventory V1–V14: [DATABASE_DESIGN](database/DATABASE_DESIGN.md).
+Schema và inventory V1–V15: [DATABASE_DESIGN](database/DATABASE_DESIGN.md).
 Lệnh QA/cleanup/CI: [database README](../database/README.md), [backend README](../backend/README.md).
 Không sửa migration đã áp dụng.
 
@@ -1710,3 +1710,58 @@ trong bản đề xuất được thay bằng contract và migrations hiện hà
 - [Spring Boot — data initialization / Flyway](https://docs.spring.io/spring-boot/how-to/data-initialization.html)
 - [Spring Security — CSRF](https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html)
 - [Spring Security — JWT Resource Server](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html)
+
+## S4-03 — FR-16 Medical Services & Pricing (Backend)
+
+Backend catalog IMPLEMENTED; targeted HTTP/H2 và MySQL đã PASS trong S4-03.
+Chưa xác nhận full FR-16 Frontend integration hoặc production. Appointment/booking không thay đổi.
+
+Base path `/api/v1/medical-services`; success bọc `data`, list dùng
+`items/page/size/totalElements/totalPages`. Không DELETE.
+
+| Method/path | Quyền | Contract |
+| --- | --- | --- |
+| GET collection | ADMIN/RECEPTIONIST/DOCTOR/PATIENT | `q` code/name tối đa 120 ký tự; `specialtyId`, `isActive`; page=0, size=20 (1–100); code ASC, id ASC |
+| GET /{id} | Cùng bốn role | Restricted role đọc inactive trả 404 |
+| POST collection | ADMIN | 201 và Location |
+| PATCH /{id} | ADMIN | 200, required nonnegative numeric expectedVersion |
+
+DOCTOR/PATIENT chỉ thấy active; yêu cầu `isActive=false` trả 403. Anonymous trả 401.
+
+Create và response:
+
+```json
+{
+  "code": "GENERAL_CHECKUP",
+  "name": "Khám tổng quát",
+  "specialtyId": "2",
+  "priceVnd": "300000",
+  "depositVnd": "50000",
+  "slotMinutes": 30,
+  "isActive": true
+}
+```
+
+Response thêm `id` (string), `version` (number); POST mặc định isActive=true nếu null/omitted.
+Money bắt buộc là canonical decimal string `0` hoặc số không có leading zero, trong signed BIGINT;
+không nhận JSON numeric token, dấu âm, whitespace, decimal hoặc scientific notation.
+Code trim/uppercase theo CatalogValues và unique toàn hệ thống; name trim, 1–120 ký tự,
+không unique. Specialty ID là chuỗi số nguyên dương signed BIGINT. Slot chỉ 15/30/60.
+Deposit không vượt price. Active service bắt buộc thuộc active specialty.
+
+```json
+{"priceVnd":"350000","depositVnd":"70000","expectedVersion":0}
+```
+
+PATCH null/omitted không thay đổi dữ liệu; validate effective merged values.
+Chỉ expectedVersion hoặc không có field nghiệp vụ trả 400. Valid no-op giữ version;
+stale version vẫn trả 409 VERSION_CONFLICT trước khi xét no-op.
+Specialty reassignment khóa cả specialty cũ/mới theo ID tăng dần rồi service và đọc lại state/version.
+
+Problem Details dùng handler chung: 400 VALIDATION_FAILED (hoặc HTTP_400 cho JSON sai kiểu),
+404 RESOURCE_NOT_FOUND, 409 MEDICAL_SERVICE_CODE_EXISTS, MEDICAL_SERVICE_CONFLICT,
+SPECIALTY_INACTIVE, VERSION_CONFLICT. Không trả SQL/PII.
+Specialty active→inactive giữ guard SPECIALTY_HAS_ACTIVE_DOCTORS trước, rồi
+SPECIALTY_HAS_ACTIVE_SERVICES nếu còn active services.
+
+Không có snapshot appointment, checkout, QR/payOS, webhook, refund hoặc billing trong S4-03.

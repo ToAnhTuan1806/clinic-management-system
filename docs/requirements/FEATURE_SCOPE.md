@@ -214,10 +214,10 @@ tích hợp ngân hàng hoặc logic doanh thu trong D01. FR-15 không phải đ
 
 ## PLANNED và giới hạn bàn giao
 
-FR-16–FR-26 chưa được phê duyệt/triển khai; không tự thêm nghiệp vụ Payment/Refund/AI/Service Catalog.
+FR-16 Backend catalog được triển khai tại S4-03; chưa nghiệm thu full Frontend integration. FR-15/17/18 đã được duyệt thiết kế nhưng chưa triển khai. FR-19–FR-26 vẫn chưa được phê duyệt/triển khai.
 Correction hồ sơ hoàn tất, retention audit, CSV/export, email/SMS/push và nhắc lịch tự động còn PLANNED.
 [SCHEMA_REVIEW_D01](../SCHEMA_REVIEW_D01.md) giữ review lịch sử; schema hiện hành là
-[DATABASE_DESIGN V14](../database/DATABASE_DESIGN.md), payload/quyền/error/pagination là
+[DATABASE_DESIGN V15](../database/DATABASE_DESIGN.md), payload/quyền/error/pagination là
 [API_CONTRACT](../API_CONTRACT.md). Không dùng các câu hỏi cũ về JWT/slot/status làm blocker hiện tại.
 
 Kết quả tích hợp **FIX-07C + FIX-07D (Backend & Frontend)** thực thi trên MySQL **8.4.13** cô lập (Backend/migrations không đổi từ `0a2f01f`): local Unit/H2 **464**, MySQL **318**,
@@ -231,3 +231,14 @@ FIX-08 hoặc production-release gates: limiter in-memory theo instance, capacit
 trusted loopback không chống local process không đáng tin; production bind/firewall chưa xác minh;
 Google thật qua Nginx chưa xác minh; direct browser storage inspection MG12 và historical LOCAL
 auto-link inventory chưa hoàn tất. Các giới hạn này không được đổi nhãn thành production VERIFIED.
+
+## FR-16 — Medical Services & Pricing / S4-03 Backend
+
+IMPLEMENTED trong phạm vi Backend: catalog code/name/specialty, giá và cọc VND,
+slot 15/30/60, active flag, optimistic version. POST/PATCH ADMIN; GET bốn role,
+DOCTOR/PATIENT active-only. Money string strict, deposit≤price, effective PATCH validation,
+specialty active guard và deterministic MySQL concurrency tests. Targeted HTTP/H2/MySQL PASS.
+Không seed giá giả; V15 thêm bảng độc lập, bảo toàn dữ liệu V1–V14.
+Chưa triển khai Frontend trong package này, appointment snapshot, checkout, giữ chỗ thanh toán,
+payOS/webhook, hoàn tiền, billing hoặc financial reporting. Không thay đổi booking baseline.
+Production và historical account inventory vẫn PENDING.

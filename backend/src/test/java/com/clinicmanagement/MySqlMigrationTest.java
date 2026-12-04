@@ -33,7 +33,7 @@ class MySqlMigrationTest extends TestSecurityProperties {
         String url = System.getenv("S4_V14_UPGRADE_URL");
         MySqlTestDatabase.requireIsolatedUrl(url);
         registry.add("spring.datasource.url", () -> url);
-        registry.add("spring.flyway.target", () -> "14");
+        registry.add("spring.flyway.target", () -> "15");
     }
 
     @TestConfiguration(proxyBeanMethods = false)
@@ -61,8 +61,9 @@ class MySqlMigrationTest extends TestSecurityProperties {
                     String order = table.equals("flyway_schema_history") ? "installed_rank" : "id";
                     before.put(table, db.queryForList("SELECT * FROM " + table + " ORDER BY " + order));
                 }
-                assertThat(migration.migrate().migrationsExecuted).isOne();
-                assertV14(migration);
+                var v14 = Flyway.configure().configuration(migration.getConfiguration()).target("14").load();
+                assertThat(v14.migrate().migrationsExecuted).isOne();
+                assertV14(v14);
                 for (var entry : before.entrySet()) {
                     String table = entry.getKey();
                     if (table.equals("users")) {
@@ -76,25 +77,44 @@ class MySqlMigrationTest extends TestSecurityProperties {
                     assertThat(db.queryForList("SELECT * FROM " + table + filter + " ORDER BY " + order))
                             .as("V13 data preserved: %s", table).isEqualTo(entry.getValue());
                 }
+                Map<String, List<Map<String, Object>>> atV14 = new LinkedHashMap<>();
+                for (String table : before.keySet()) {
+                    if (!table.equals("flyway_schema_history")) atV14.put(table, db.queryForList("SELECT * FROM " + table + " ORDER BY id"));
+                }
+                assertThat(migration.migrate().migrationsExecuted).isOne();
+                assertThat(migration.validateWithResult().validationSuccessful).isTrue();
+                assertThat(migration.info().applied()).hasSize(15);
+                for (var entry : atV14.entrySet())
+                    assertThat(db.queryForList("SELECT * FROM " + entry.getKey() + " ORDER BY id"))
+                            .as("V14 data preserved: %s",entry.getKey()).isEqualTo(entry.getValue());
+                assertThat(db.queryForObject("SELECT COUNT(*) FROM medical_services",Long.class)).isZero();
+                assertThat(migration.migrate().migrationsExecuted).isZero();
             };
         }
     }
 
     @Test
-    void freshV1ThroughV14ValidatesSchemaAndConstraints() throws Exception {
+    void freshV1ThroughV15PreservesV14Checkpoint() throws Exception {
         var fresh = AuditLogSchemaTest.flyway("S4_V14_FRESH_URL", "14");
         assertThat(fresh.info().applied()).as("Fresh database must be empty").isEmpty();
         assertThat(fresh.migrate().migrationsExecuted).isEqualTo(14);
         assertV14(fresh);
         MySqlStartupTest.assertUserSchema(fresh.getConfiguration().getDataSource());
         assertConstraints(new JdbcTemplate(fresh.getConfiguration().getDataSource()));
-        assertThat(fresh.info().current().getChecksum()).isEqualTo(flyway.info().current().getChecksum());
         assertThat(fresh.migrate().migrationsExecuted).isZero();
+        var v15 = Flyway.configure().configuration(fresh.getConfiguration()).target("15").load();
+        assertThat(v15.migrate().migrationsExecuted).isOne();
+        assertThat(v15.validateWithResult().validationSuccessful).isTrue();
+        assertThat(v15.info().applied()).hasSize(15);
+        assertThat(v15.info().current().getChecksum()).isEqualTo(flyway.info().current().getChecksum());
+        assertThat(v15.migrate().migrationsExecuted).isZero();
     }
 
     @Test
-    void upgradedV14StartsWithHibernateValidateAndEnforcesConstraints() throws Exception {
-        assertV14(flyway);
+    void upgradedV15StartsWithHibernateValidateAndEnforcesV14Constraints() throws Exception {
+        assertThat(flyway.validateWithResult().validationSuccessful).isTrue();
+        assertThat(flyway.info().applied()).hasSize(15);
+        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("15");
         MySqlStartupTest.assertUserSchema(jdbc.getDataSource());
         assertConstraints(jdbc);
         assertThat(flyway.migrate().migrationsExecuted).isZero();

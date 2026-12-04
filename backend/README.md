@@ -19,9 +19,9 @@ Package `com.clinicmanagement`: controller → DTO/validation → service → re
 security/config và exception xử lý JWT, RBAC, CORS, limiter và Problem Details.
 Modules: Auth/Google OAuth, Profile, Specialties/Doctors, Patients, Doctor Schedules,
 Appointments/lifecycle, Medical Records/release/history, Prescriptions (mô phỏng), Dashboard,
-Notifications, Reports/Audit. Không có Payment/Billing/AI.
+Notifications, Reports/Audit, Medical Services catalog (S4-03 Backend). Không có Payment/Billing/AI.
 
-Flyway migrate **V1–V14** từ `classpath:db/migration` trước Hibernate `ddl-auto=validate`.
+Flyway migrate **V1–V15** từ `classpath:db/migration` trước Hibernate `ddl-auto=validate`.
 Không tự baseline, `clean-disabled=true`, SQL init tắt, open-in-view=false, JDBC timezone UTC.
 Không sửa migration đã áp dụng hoặc dùng Hibernate update/create để thay migration.
 Xem [schema hiện hành](../docs/database/DATABASE_DESIGN.md).
@@ -124,3 +124,25 @@ trust limits vẫn áp dụng. Backup/restore production chưa được chứng 
 Lịch sử: [D01](../docs/D01_BE_TEST_RESULTS.md), [D02](../docs/D02_BE_TEST_RESULTS.md).
 D03 từng ghi 110 H2/89 MySQL, là evidence thời điểm cũ; các init-script/output path D02 không phải
 setup hiện hành. [FEATURE_SCOPE](../docs/requirements/FEATURE_SCOPE.md) phân biệt implemented/planned.
+
+## S4-03 — Medical Services & Pricing
+
+FR-16 Backend catalog đã triển khai; targeted HTTP/H2 và MySQL PASS, chưa nghiệm thu
+Frontend integration/production. API ADMIN tạo/sửa, bốn role đọc với active-only cho DOCTOR/PATIENT.
+Money dùng canonical VND string và signed BIGINT, price/deposit effective validation;
+PATCH required expectedVersion, stale kể cả no-op trả VERSION_CONFLICT.
+Lock specialty IDs tăng dần → service, READ_COMMITTED; specialty deactivation giữ doctor guard
+trước service guard. Không sửa booking hoặc thêm Payment/Billing.
+
+Targeted: `./gradlew test --tests com.clinicmanagement.MedicalServiceHttpTest`.
+MySQL dùng runner cô lập hiện có; full verification bằng
+`python database/qa/validate_s4_01b.py --cleanup` từ repository root.
+Xem [contract](../docs/API_CONTRACT.md) và [V15 schema](../docs/database/DATABASE_DESIGN.md).
+
+Final regression S4-03 (MySQL 8.4.13 cô lập): Unit/H2 **481 PASS**, MySQL **346 PASS**,
+Backend build **PASS**, 0 fail/error/skipped. Trong đó catalog HTTP/H2 **17**, catalog MySQL
+**28**; không cộng targeted lượt trước vào full-suite totals. Fresh V1–V15, checkpoints
+V13→V14 và V14→V15/data preservation, Hibernate validate PASS. V1–V14 SHA-256 giữ nguyên
+so với baseline `96a9ad0`. Nguồn local: JUnit XML trong build/test-results và runner evidence
+`build/s4-01b-a8877a78bdfc/evidence.json` (ignored; label runner lịch sử S4-01B-FIX-01).
+Không thay kết quả local bằng remote CI; remote S4-03 chưa chạy. Owned container/volume đã dọn.
