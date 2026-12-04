@@ -52,7 +52,7 @@ const initialQuery: PatientQuery = {
 }
 
 export default function PatientsPage() {
-  const { user } = useAuth()
+  const { user, version: authVersion } = useAuth()
   const manage = canManagePatients(user)
   const isPatient = user?.role === 'PATIENT'
   const isDoctor = user?.role === 'DOCTOR'
@@ -65,7 +65,14 @@ export default function PatientsPage() {
     error: string | null
   } | null>(null)
   const [revision, setRevision] = useState(0)
-  const [modal, setModal] = useState<ModalState | null>(null)
+  const [modalEntry, setModalEntry] = useState<{
+    sessionVersion: number
+    value: ModalState
+  } | null>(null)
+  const modal =
+    modalEntry && modalEntry.sessionVersion === authVersion
+      ? modalEntry.value
+      : null
   const [busy, setBusy] = useState(false)
   const [mutationError, setMutationError] = useState<string | null>(null)
   const [success, setSuccess] = useState<string | null>(null)
@@ -150,12 +157,13 @@ export default function PatientsPage() {
   const openModal = (next: ModalState, trigger?: HTMLElement | null) => {
     returnFocus.current = trigger ?? (document.activeElement as HTMLElement)
     setMutationError(null)
-    setModal(next)
+    setBusy(false)
+    setModalEntry({ sessionVersion: authVersion, value: next })
   }
 
   const closeModal = () => {
     if (busy || changing) return
-    setModal(null)
+    setModalEntry(null)
     setMutationError(null)
   }
 
@@ -164,7 +172,9 @@ export default function PatientsPage() {
   }
 
   const handleSaved = () => {
-    closeModal()
+    setBusy(false)
+    setModalEntry(null)
+    setMutationError(null)
     setSuccess('Hồ sơ bệnh nhân đã được lưu thành công.')
     setRevision((r) => r + 1)
   }
@@ -807,7 +817,8 @@ export default function PatientsPage() {
                           !modal.patient.active,
                           signal,
                         )
-                        closeModal()
+                        setModalEntry(null)
+                        setMutationError(null)
                         setSuccess(
                           `Đã ${modal.patient.active ? 'ngừng hoạt động' : 'kích hoạt lại'} bệnh nhân thành công.`,
                         )

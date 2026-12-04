@@ -6,6 +6,7 @@ import com.clinicmanagement.entity.*;
 import com.clinicmanagement.repository.*;
 import java.net.URI;
 import java.net.http.*;
+import java.text.Normalizer;
 import java.time.LocalDate;
 import java.util.*;
 import java.util.concurrent.CountDownLatch;
@@ -652,6 +653,302 @@ abstract class PatientAndProfileHttpTestSupport extends TestSecurityProperties {
             start.countDown();
             assertThat(List.of(f1.get().statusCode(), f2.get().statusCode())).containsExactlyInAnyOrder(200, 409);
         }
+    }
+
+    // ==========================================
+    // FR-05 ADVISORY DUPLICATE PATIENT WARNING (PD01–PD16)
+    // ==========================================
+
+    @Test
+    void pd01ToPd06DuplicateDetectionNormalizationAndBoundaries() throws Exception {
+        // PD01: Create distinct patient succeeds
+        String baseId = createPatient("PT_PD_01", "Nguyễn Văn An", "1990-05-15", "MALE",
+                "0912345678", "123 Phố Huế", true, null);
+        assertThat(patients.count()).isEqualTo(1);
+
+        // PD02: Exact match on all 3 identifying fields returns 409 POSSIBLE_DUPLICATE_PATIENT
+        var pd02 = call("POST", "/api/v1/patients", Map.of(
+                "patientCode", "PT_PD_02",
+                "fullName", "Nguyễn Văn An",
+                "dateOfBirth", "1990-05-15",
+                "phone", "0912345678"
+        ), Role.RECEPTIONIST);
+        problem(pd02, 409, "POSSIBLE_DUPLICATE_PATIENT");
+        assertNoDuplicatePiiLeak(pd02, baseId, "PT_PD_01", "Nguyễn Văn An", "1990-05-15", "0912345678", "123 Phố Huế");
+
+        // PD03: Name normalization (trim, collapsed whitespace, Unicode NFD vs NFC, case-insensitive, Vietnamese preserved)
+        String nfdName = Normalizer.normalize("  nguyễn   VĂN  an  ", Normalizer.Form.NFD);
+        var pd03 = call("POST", "/api/v1/patients", Map.of(
+                "patientCode", "PT_PD_03",
+                "fullName", nfdName,
+                "dateOfBirth", "1990-05-15",
+                "phone", "0912345678"
+        ), Role.ADMIN);
+        problem(pd03, 409, "POSSIBLE_DUPLICATE_PATIENT");
+
+        // PD04: Phone normalization (spaces, dashes, dots, parentheses, slashes) without guessing country code
+        for (String formattedPhone : List.of("0912 345 678", "0912-345-678", "0912.345.678", "(091) 234-5678")) {
+            var pd04 = call("POST", "/api/v1/patients", Map.of(
+                    "patientCode", "PT_PD_04",
+                    "fullName", "Nguyễn Văn An",
+                    "dateOfBirth", "1990-05-15",
+                    "phone", formattedPhone
+            ), Role.RECEPTIONIST);
+            problem(pd04, 409, "POSSIBLE_DUPLICATE_PATIENT");
+        }
+        assertThat(patients.count()).isEqualTo(1);
+
+        // Country-code prefix (+84) is NOT guessed to equal local 0-prefix
+        createPatient("PT_PD_INTL", "Nguyễn Văn An", "1990-05-15", "MALE", "+84 912-345-678", null, true, null);
+        // Same +84 phone with different separators DOES warn
+        problem(call("POST", "/api/v1/patients", Map.of(
+                "patientCode", "PT_PD_INTL2",
+                "fullName", "Nguyễn Văn An",
+                "dateOfBirth", "1990-05-15",
+                "phone", "+84.912.345.678"
+        ), Role.ADMIN), 409, "POSSIBLE_DUPLICATE_PATIENT");
+
+        // PD05: Matching only 1 or 2 fields (or different Vietnamese diacritics) does NOT warn
+        createPatient("PT_PD_DIFF_PHONE", "Nguyễn Văn An", "1990-05-15", "MALE", "0999999999", null, true, null);
+        createPatient("PT_PD_DIFF_DOB", "Nguyễn Văn An", "1991-05-15", "MALE", "0912345678", null, true, null);
+        createPatient("PT_PD_DIFF_NAME", "Trần Văn An", "1990-05-15", "MALE", "0912345678", null, true, null);
+        createPatient("PT_PD_NO_ACCENT", "Nguyen Van An", "1990-05-15", "MALE", "0912345678", null, true, null);
+
+        // PD06: Missing phone or dateOfBirth does NOT warn
+        createPatient("PT_PD_NODOB1", "Lê Thị Mai", null, "FEMALE", "0933333333", null, true, null);
+        createPatient("PT_PD_NODOB2", "Lê Thị Mai", null, "FEMALE", "0933333333", null, true, null);
+        createPatient("PT_PD_NOPHONE1", "Phạm Văn Bình", "1988-08-08", "MALE", null, null, true, null);
+        createPatient("PT_PD_NOPHONE2", "Phạm Văn Bình", "1988-08-08", "MALE", null, null, true, null);
+        assertThat(patients.count()).isEqualTo(10);
+    }
+
+    @Test
+    void pd07AndPd08AcknowledgeDuplicateSavesValidAndNeverBypassesHardConflicts() throws Exception {
+        User linkedUser = seed(Role.PATIENT, "Linked Patient");
+        User doctorUser = seed(Role.DOCTOR, "Not Patient Role");
+        User disabledUser = seed(Role.PATIENT, "Disabled Patient");
+        jdbc.update("UPDATE users SET status = 'DISABLED' WHERE id = ?", disabledUser.getId());
+
+        createPatient("PT_ACK_1", "Nguyễn Văn An", "1990-05-15", "MALE", "0912345678", "Địa chỉ 1", true, linkedUser.getId());
+
+        // PD07: acknowledgeDuplicate=true creates record cleanly without altering raw phone/name
+        var created = call("POST", "/api/v1/patients", Map.of(
+                "patientCode", "PT_ACK_2",
+                "fullName", "Nguyễn  Văn  An",
+                "dateOfBirth", "1990-05-15",
+                "phone", "0912-345-678",
+                "acknowledgeDuplicate", true
+        ), Role.RECEPTIONIST);
+        assertThat(created.statusCode()).isEqualTo(201);
+        JsonNode createdData = body(created).path("data");
+        assertThat(createdData.path("patientCode").asString()).isEqualTo("PT_ACK_2");
+        assertThat(createdData.path("fullName").asString()).isEqualTo("Nguyễn  Văn  An");
+        assertThat(createdData.path("phone").asString()).isEqualTo("0912-345-678");
+        assertThat(createdData.has("acknowledgeDuplicate")).isFalse();
+
+        // PD08: acknowledgeDuplicate=true NEVER bypasses patientCode or userId hard conflicts
+        problem(call("POST", "/api/v1/patients", Map.of(
+                "patientCode", "PT_ACK_1",
+                "fullName", "Nguyễn Văn An",
+                "dateOfBirth", "1990-05-15",
+                "phone", "0912345678",
+                "acknowledgeDuplicate", true
+        ), Role.ADMIN), 409, "PATIENT_CODE_EXISTS");
+
+        problem(call("POST", "/api/v1/patients", Map.of(
+                "patientCode", "PT_ACK_U1",
+                "fullName", "Nguyễn Văn An",
+                "dateOfBirth", "1990-05-15",
+                "phone", "0912345678",
+                "userId", linkedUser.getId().toString(),
+                "acknowledgeDuplicate", true
+        ), Role.ADMIN), 409, "USER_ALREADY_LINKED");
+
+        problem(call("POST", "/api/v1/patients", Map.of(
+                "patientCode", "PT_ACK_U2",
+                "fullName", "Nguyễn Văn An",
+                "dateOfBirth", "1990-05-15",
+                "phone", "0912345678",
+                "userId", doctorUser.getId().toString(),
+                "acknowledgeDuplicate", true
+        ), Role.ADMIN), 409, "USER_NOT_ELIGIBLE");
+
+        problem(call("POST", "/api/v1/patients", Map.of(
+                "patientCode", "PT_ACK_U3",
+                "fullName", "Nguyễn Văn An",
+                "dateOfBirth", "1990-05-15",
+                "phone", "0912345678",
+                "userId", disabledUser.getId().toString(),
+                "acknowledgeDuplicate", true
+        ), Role.ADMIN), 409, "USER_NOT_ACTIVE");
+    }
+
+    @Test
+    void pd09ToPd14PatchEffectiveValuesInactiveUnrelatedUpdatesAndNoPartialMutation() throws Exception {
+        User linkCandidate = seed(Role.PATIENT, "Patch Link Candidate");
+
+        // Inactive existing patient (PD12)
+        String inactiveId = createPatient("PT_INACT_1", "Đặng Thị Lan", "1985-03-20", "FEMALE",
+                "0988777666", "Địa chỉ cũ", false, null);
+
+        // PD12: POST duplicating an inactive patient triggers 409
+        var postInactiveDup = call("POST", "/api/v1/patients", Map.of(
+                "patientCode", "PT_INACT_2",
+                "fullName", "đặng thị lan",
+                "dateOfBirth", "1985-03-20",
+                "phone", "0988.777.666"
+        ), Role.ADMIN);
+        problem(postInactiveDup, 409, "POSSIBLE_DUPLICATE_PATIENT");
+        assertNoDuplicatePiiLeak(postInactiveDup, inactiveId, "PT_INACT_1", "Đặng Thị Lan",
+                "1985-03-20", "0988777666", "Địa chỉ cũ");
+
+        // Create second distinct patient to test PATCH cases
+        String secondId = createPatient("PT_PATCH_2", "Đặng Thị Lan", "1985-03-20", "FEMALE",
+                "0900111222", "Địa chỉ ban đầu", true, null);
+
+        // PD09: Self-PATCH keeping same identifying values does NOT warn
+        assertThat(call("PATCH", "/api/v1/patients/" + secondId, Map.of(
+                "fullName", "Đặng Thị Lan",
+                "dateOfBirth", "1985-03-20",
+                "phone", "0900-111-222",
+                "address", "Địa chỉ cập nhật"
+        ), Role.RECEPTIONIST).statusCode()).isEqualTo(200);
+
+        // PD11 & PD14: Partial PATCH changing only phone causes effective-value duplicate with inactive patient -> 409,
+        // and simultaneous code/address/userId changes must NOT partially persist!
+        var partialPatchDup = call("PATCH", "/api/v1/patients/" + secondId, Map.of(
+                "phone", "0988 777 666",
+                "patientCode", "PT_PATCH_MUTATED",
+                "address", "Địa chỉ không được lưu",
+                "userId", linkCandidate.getId().toString()
+        ), Role.ADMIN);
+        problem(partialPatchDup, 409, "POSSIBLE_DUPLICATE_PATIENT");
+        assertNoDuplicatePiiLeak(partialPatchDup, inactiveId, "PT_INACT_1", "Đặng Thị Lan",
+                "1985-03-20", "0988777666", "Địa chỉ cũ");
+
+        // Verify zero partial mutation on DB (PD14)
+        Patient untouched = patients.findById(Long.valueOf(secondId)).orElseThrow();
+        assertThat(untouched.getPatientCode()).isEqualTo("PT_PATCH_2");
+        assertThat(untouched.getPhone()).isEqualTo("0900-111-222");
+        assertThat(untouched.getAddress()).isEqualTo("Địa chỉ cập nhật");
+        assertThat(untouched.getUser()).isNull();
+
+        // PD10 & PD11: Partial PATCH adding dateOfBirth to a patient that already shares name & phone -> 409
+        String missingDobId = createPatient("PT_PATCH_3", "Đặng Thị Lan", null, "FEMALE",
+                "0988-777-666", null, true, null);
+        problem(call("PATCH", "/api/v1/patients/" + missingDobId, Map.of(
+                "dateOfBirth", "1985-03-20"
+        ), Role.RECEPTIONIST), 409, "POSSIBLE_DUPLICATE_PATIENT");
+        assertThat(patients.findById(Long.valueOf(missingDobId)).orElseThrow().getDateOfBirth()).isNull();
+
+        // Confirming PATCH with acknowledgeDuplicate=true succeeds
+        assertThat(call("PATCH", "/api/v1/patients/" + secondId, Map.of(
+                "phone", "0988 777 666",
+                "acknowledgeDuplicate", true
+        ), Role.ADMIN).statusCode()).isEqualTo(200);
+
+        // PATCH with only acknowledgeDuplicate=true and no updatable fields must be rejected (400 VALIDATION_FAILED)
+        problem(call("PATCH", "/api/v1/patients/" + secondId, Map.of("acknowledgeDuplicate", true), Role.ADMIN),
+                400, "VALIDATION_FAILED");
+
+        // PD13: Now that secondId and inactiveId are acknowledged duplicates, updating unrelated fields or setActive
+        // MUST NOT be blocked!
+        assertThat(call("PATCH", "/api/v1/patients/" + secondId, Map.of("isActive", false), Role.RECEPTIONIST)
+                .statusCode()).isEqualTo(200);
+        assertThat(call("PATCH", "/api/v1/patients/" + secondId, Map.of("isActive", true), Role.RECEPTIONIST)
+                .statusCode()).isEqualTo(200);
+        assertThat(call("PATCH", "/api/v1/patients/" + secondId, Map.of(
+                "address", "Địa chỉ mới sau duplicate",
+                "sex", "OTHER",
+                "userId", linkCandidate.getId().toString()
+        ), Role.ADMIN).statusCode()).isEqualTo(200);
+        // Full-form PATCH with unchanged identifying values also succeeds without re-prompting
+        assertThat(call("PATCH", "/api/v1/patients/" + secondId, Map.of(
+                "patientCode", "PT_PATCH_2",
+                "fullName", "Đặng Thị Lan",
+                "dateOfBirth", "1985-03-20",
+                "phone", "0988 777 666",
+                "address", "Địa chỉ lần 2"
+        ), Role.RECEPTIONIST).statusCode()).isEqualTo(200);
+    }
+
+    @Test
+    void pd15RbacBlocksPatientAndDoctorEvenWithAcknowledgeDuplicate() throws Exception {
+        String id = createPatient("PT_RBAC_DUP", "Nguyễn Văn An", "1990-05-15", "MALE",
+                "0912345678", null, true, null);
+        Map<String, Object> createPayload = Map.of(
+                "patientCode", "PT_RBAC_NEW",
+                "fullName", "Nguyễn Văn An",
+                "dateOfBirth", "1990-05-15",
+                "phone", "0912345678",
+                "acknowledgeDuplicate", true
+        );
+        Map<String, Object> patchPayload = Map.of(
+                "fullName", "Hacked",
+                "acknowledgeDuplicate", true
+        );
+        for (Role unauthorized : List.of(Role.PATIENT, Role.DOCTOR)) {
+            problem(call("POST", "/api/v1/patients", createPayload, unauthorized), 403, "ACCESS_DENIED");
+            problem(call("PATCH", "/api/v1/patients/" + id, patchPayload, unauthorized), 403, "ACCESS_DENIED");
+        }
+    }
+
+    @Test
+    void pdKeysetPaginationBeyond200CandidatesDetectsDuplicateOnDb() throws Exception {
+        LocalDate sharedDob = LocalDate.of(1991, 7, 7);
+        var now = java.sql.Timestamp.from(java.time.Instant.now());
+        List<Object[]> rows = new ArrayList<>(205);
+        for (int i = 1; i <= 204; i++) {
+            rows.add(new Object[]{
+                    String.format("PT_B_%04d", i),
+                    "Bệnh Nhân Khác " + i,
+                    java.sql.Date.valueOf(sharedDob),
+                    "OTHER",
+                    String.format("0900%06d", i),
+                    true,
+                    now,
+                    now
+            });
+        }
+        rows.add(new Object[]{
+                "PT_B_0205",
+                "Nguyễn Thị Hương",
+                java.sql.Date.valueOf(sharedDob),
+                "FEMALE",
+                "0911-222-333",
+                false,
+                now,
+                now
+        });
+        jdbc.batchUpdate(
+                "INSERT INTO patients (patient_code, full_name, date_of_birth, sex, phone, is_active, created_at, updated_at) "
+                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                rows);
+
+        String nfdName = Normalizer.normalize("  NGUYỄN   THỊ  HƯƠNG ", Normalizer.Form.NFD);
+        var response = call("POST", "/api/v1/patients", Map.of(
+                "patientCode", "PT_B_NEW",
+                "fullName", nfdName,
+                "dateOfBirth", "1991-07-07",
+                "phone", "(091) 122-2333"
+        ), Role.RECEPTIONIST);
+        problem(response, 409, "POSSIBLE_DUPLICATE_PATIENT");
+        assertNoDuplicatePiiLeak(response, "205", "PT_B_0205", "Nguyễn Thị Hương",
+                "1991-07-07", "0911-222-333", "Bệnh Nhân Khác");
+    }
+
+    private void assertNoDuplicatePiiLeak(HttpResponse<String> response, String otherId, String otherCode,
+            String otherName, String otherDob, String otherPhone, String otherAddress) {
+        String raw = response.body();
+        assertThat(raw).doesNotContain(otherCode);
+        assertThat(raw).doesNotContain(otherName);
+        assertThat(raw).doesNotContain(otherDob);
+        assertThat(raw).doesNotContain(otherPhone);
+        assertThat(raw).doesNotContain(otherAddress);
+        JsonNode json = body(response);
+        assertThat(json.has("patientId")).isFalse();
+        assertThat(json.has("duplicates")).isFalse();
+        assertThat(json.path("detail").asString()).doesNotContain(otherId);
     }
 
     // ==========================================

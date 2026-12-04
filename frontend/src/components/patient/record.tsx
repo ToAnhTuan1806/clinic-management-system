@@ -87,6 +87,7 @@ export function PatientRecord({
   if (edit) {
     return (
       <PatientEditor
+        key={result.item.id}
         patient={result.item}
         gateway={gateway}
         onSaved={onSaved}

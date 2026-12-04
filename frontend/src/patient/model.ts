@@ -50,6 +50,10 @@ export interface Page<T> {
 
 export type PatientFieldErrors = Partial<Record<keyof PatientDraft, string>>
 
+export interface SavePatientOptions {
+  acknowledgeDuplicate?: boolean
+}
+
 export interface PatientGateway {
   mode: 'pending' | 'mock' | 'real'
   listPatients(query: PatientQuery, signal: AbortSignal): Promise<Page<Patient>>
@@ -59,6 +63,7 @@ export interface PatientGateway {
     id: string | undefined,
     draft: PatientDraft,
     signal: AbortSignal,
+    options?: SavePatientOptions,
   ): Promise<Patient>
   setActive(id: string, active: boolean, signal: AbortSignal): Promise<void>
 }
@@ -98,6 +103,10 @@ const patientConflicts: Record<string, [keyof PatientDraft | null, string]> = {
   PATIENT_CONFLICT: [
     null,
     'Hồ sơ xung đột với dữ liệu hiện có. Vui lòng kiểm tra mã và thông tin liên kết.',
+  ],
+  POSSIBLE_DUPLICATE_PATIENT: [
+    null,
+    'Phát hiện hồ sơ bệnh nhân có thông tin nhận dạng trùng khớp. Vui lòng kiểm tra lại hoặc xác nhận để tiếp tục lưu.',
   ],
   RESOURCE_NOT_FOUND: [
     null,

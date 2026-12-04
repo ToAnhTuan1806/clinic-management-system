@@ -7,7 +7,18 @@ import {
   type PatientDraft,
   type PatientGateway,
   type PatientQuery,
+  type SavePatientOptions,
 } from '@/patient/model'
+
+const normalizePatientName = (raw: string): string | null => {
+  const collapsed = raw.trim().replace(/[\s\u00A0]+/g, ' ')
+  return collapsed ? collapsed.normalize('NFC').toLowerCase() : null
+}
+
+const normalizePatientPhone = (raw: string): string | null => {
+  const stripped = raw.trim().replace(/[\s\u00A0\-./()\u2013\u2014]+/g, '')
+  return stripped || null
+}
 
 const INITIAL_PATIENTS: Patient[] = [
   {
@@ -163,6 +174,7 @@ export function createPatientMock(
       id: string | undefined,
       draft: PatientDraft,
       signal: AbortSignal,
+      options?: SavePatientOptions,
     ): Promise<Patient> {
       signal.throwIfAborted()
       const user = getActor()
@@ -200,6 +212,25 @@ export function createPatientMock(
         }
       }
 
+      const hasPossibleDuplicate = (
+        excludeId: string | undefined,
+        fullName: string,
+        dateOfBirth: string,
+        phone: string,
+      ) => {
+        if (!dateOfBirth) return false
+        const normName = normalizePatientName(fullName)
+        const normPhone = normalizePatientPhone(phone)
+        if (!normName || !normPhone) return false
+        return patients.some(
+          (p) =>
+            p.id !== excludeId &&
+            p.dateOfBirth === dateOfBirth &&
+            normalizePatientName(p.fullName) === normName &&
+            normalizePatientPhone(p.phone) === normPhone,
+        )
+      }
+
       const now = new Date().toISOString()
 
       if (id) {
@@ -207,27 +238,56 @@ export function createPatientMock(
         if (index === -1) {
           throw new PatientError('RESOURCE_NOT_FOUND', 404)
         }
+        const existing = patients[index]
+        const effectiveName = draft.fullName.trim()
+        const effectiveDob = draft.dateOfBirth.trim() || existing.dateOfBirth
+        const effectivePhone = draft.phone.trim() || existing.phone
+        const identifyingChanged =
+          normalizePatientName(existing.fullName) !==
+            normalizePatientName(effectiveName) ||
+          existing.dateOfBirth !== effectiveDob ||
+          normalizePatientPhone(existing.phone) !==
+            normalizePatientPhone(effectivePhone)
+
+        if (
+          identifyingChanged &&
+          !options?.acknowledgeDuplicate &&
+          hasPossibleDuplicate(id, effectiveName, effectiveDob, effectivePhone)
+        ) {
+          throw new PatientError('POSSIBLE_DUPLICATE_PATIENT', 409)
+        }
+
         const updated: Patient = {
-          ...patients[index],
+          ...existing,
           patientCode: codeUpper,
-          fullName: draft.fullName.trim(),
-          dateOfBirth: draft.dateOfBirth.trim(),
+          fullName: effectiveName,
+          dateOfBirth: effectiveDob,
           sex: draft.sex,
-          phone: draft.phone.trim(),
-          address: draft.address.trim(),
-          userId: draft.userId ? draft.userId : null,
+          phone: effectivePhone,
+          address: draft.address.trim() || existing.address,
+          userId: draft.userId ? draft.userId : existing.userId,
           updatedAt: now,
         }
         patients[index] = updated
         return { ...updated }
       } else {
+        const fullName = draft.fullName.trim()
+        const dateOfBirth = draft.dateOfBirth.trim()
+        const phone = draft.phone.trim()
+        if (
+          !options?.acknowledgeDuplicate &&
+          hasPossibleDuplicate(undefined, fullName, dateOfBirth, phone)
+        ) {
+          throw new PatientError('POSSIBLE_DUPLICATE_PATIENT', 409)
+        }
+
         const created: Patient = {
           id: String(++nextId),
           patientCode: codeUpper,
-          fullName: draft.fullName.trim(),
-          dateOfBirth: draft.dateOfBirth.trim(),
+          fullName,
+          dateOfBirth,
           sex: draft.sex,
-          phone: draft.phone.trim(),
+          phone,
           address: draft.address.trim(),
           active: true,
           userId: draft.userId ? draft.userId : null,
