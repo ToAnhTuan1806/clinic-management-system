@@ -51,8 +51,8 @@ class MySqlStartupTest extends TestSecurityProperties {
             assertThat(result.getInt(1)).isEqualTo(1);
         }
         assertThat(flyway.validateWithResult().validationSuccessful).isTrue();
-        assertThat(flyway.info().applied()).hasSize(14);
-        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("14");
+        assertThat(flyway.info().applied()).hasSize(15);
+        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("15");
     }
 
     @Test

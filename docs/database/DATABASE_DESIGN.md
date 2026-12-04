@@ -1,13 +1,13 @@
-# Database Design — ClinicOS V1–V14
+# Database Design — ClinicOS V1–V15
 
 ## 1. Baseline và quy ước hiện hành
 
 FIX-07A đối chiếu source `71b31d9b71bd3242a9aa7a09cdefd369ac6baa79`;
 FR-01–FR-14 có implementation trong phạm vi source, không chứng nhận hoàn tất mọi acceptance criteria.
-Known gaps FR-03 (kiểm tra lịch hẹn trước vô hiệu hóa bác sĩ) và FR-05 (cảnh báo hồ sơ có khả năng trùng)
-được giữ tại [FEATURE_SCOPE](../requirements/FEATURE_SCOPE.md), không phải DB constraints đã triển khai.
+FR-03/FR-05 đã đóng các gap bằng FIX-07C/D như [FEATURE_SCOPE](../requirements/FEATURE_SCOPE.md);
+S4-03 bổ sung catalog Backend, không chứng nhận full FR-16 Frontend integration.
 SQL migrations là source of truth, Hibernate chỉ validate.
-Inventory dưới đây mô tả schema sau V14, không tuyên bố production đã migrate.
+S4-03 bổ sung FR-16 Backend catalog. Inventory dưới đây mô tả schema sau V15, không tuyên bố production đã migrate.
 Evidence D01/D02 giữ trong phụ lục lịch sử cuối tài liệu, không phải schema hiện tại.
 [ERD D01](../../database/erd.mmd) là bản đề xuất cũ, chưa đồng bộ V14; không dùng để tạo DDL.
 
@@ -22,7 +22,7 @@ supporting indexes cho FK nếu cần, không phải các business unique key m�
 
 ## 2. Migration inventory
 
-Không rename/repair/clean hoặc sửa migration đã áp dụng. Fresh V1→V14 và upgrade V13→V14
+Không rename/repair/clean hoặc sửa migration đã áp dụng. Fresh V1→V15 và upgrade V13→V14→V15
 được test bằng QA isolated schemas, không dùng H2 thay MySQL.
 
 | Version | File SQL                                                                                                                                 |
@@ -41,10 +41,35 @@ Không rename/repair/clean hoặc sửa migration đã áp dụng. Fresh V1→V1
 | V12     | [V12__create_notifications.sql](../../backend/src/main/resources/db/migration/V12__create_notifications.sql)                             |
 | V13     | [V13__create_audit_logs.sql](../../backend/src/main/resources/db/migration/V13__create_audit_logs.sql)                                   |
 | V14     | [V14__add_google_oauth_to_users.sql](../../backend/src/main/resources/db/migration/V14__add_google_oauth_to_users.sql)                   |
+| V15 | [V15__create_medical_services.sql](../../backend/src/main/resources/db/migration/V15__create_medical_services.sql) |
 
-## 3. Actual schema sau V14
+## 3. Actual schema sau V15
 
 Mỗi dòng giữ type/null/default/collation chính xác từ migration tương ứng; thứ tự nhóm theo version, không phải ordinal SQL.
+
+### `medical_services` — V15 / S4-03
+
+| Column | Type / null / default |
+| --- | --- |
+| id | BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY |
+| code | VARCHAR(32) ASCII / ascii_bin NOT NULL UNIQUE |
+| name | VARCHAR(120) NOT NULL |
+| specialty_id | BIGINT NOT NULL, FK specialties(id), DELETE/UPDATE RESTRICT |
+| price_vnd | BIGINT NOT NULL |
+| deposit_vnd | BIGINT NOT NULL |
+| slot_minutes | SMALLINT NOT NULL |
+| is_active | BOOLEAN NOT NULL DEFAULT TRUE |
+| version | BIGINT NOT NULL DEFAULT 0 |
+| created_at | DATETIME(6) NOT NULL, UTC, application supplied |
+| updated_at | DATETIME(6) NOT NULL, UTC, application supplied |
+
+Code theo CatalogValues `[A-Z0-9][A-Z0-9_-]{0,31}`; name không blank.
+CHECK: price≥0, 0≤deposit≤price, slot IN (15,30,60), active IN (0,1), version≥0.
+UNIQUE `uk_medical_services_code`; index
+`ix_medical_services_specialty_active_code_id(specialty_id,is_active,code,id)`.
+Không unique name, không seed bảng giá. Một specialty có nhiều services.
+Active-specialty invariant do transaction service giữ khóa specialty trước service;
+`@Version` chống stale write. Không thể biểu diễn invariant liên bảng bằng row CHECK.
 
 ### `users`
 
@@ -449,7 +474,7 @@ H2 không kiểm tra MySQL dialect/generated column/collation. Không suy ra cou
 
 Backup/restore/RPO/RTO, production rollout/bind/firewall, historical LOCAL auto-link inventory
 và migration trên DB production vẫn là release gates. FR-15 QR Payment PLANNED;
-FR-16–FR-26 chưa phê duyệt/triển khai: không có Payment/Refund/AI/Service Catalog tables.
+FR-16 Backend catalog đã triển khai bằng V15; chưa full FE integration. FR-15/17/18 đã duyệt thiết kế nhưng chưa có Payment/Refund/Billing tables; AI và FR-19–FR-26 chưa được triển khai.
 
 ## Phụ lục lịch sử D01/D02 — không dùng làm schema hiện hành
 

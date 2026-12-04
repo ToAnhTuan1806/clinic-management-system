@@ -1,7 +1,7 @@
 # Database, MySQL QA và CI — ClinicOS FIX-07A
 
-Baseline source `71b31d9b71bd3242a9aa7a09cdefd369ac6baa79`: Flyway **V1–V14 IMPLEMENTED**,
-11 bảng nghiệp vụ. MySQL **8.4**, InnoDB, utf8mb4/utf8mb4_0900_ai_ci, UTC.
+S4-03 phát triển trên baseline `96a9ad07002b1fe5a88f48433349a23a1cd75e62`: working tree bổ sung Flyway **V15 IMPLEMENTED** cho Backend catalog (V1–V14 giữ nguyên),
+12 bảng nghiệp vụ. MySQL **8.4**, InnoDB, utf8mb4/utf8mb4_0900_ai_ci, UTC.
 Compose chỉ provision DB/user; backend Flyway mới migrate trước Hibernate validate.
 Dev Compose và QA runner là hai môi trường riêng, không chạy test destructive vào dev/production.
 
@@ -112,7 +112,7 @@ Tag `mysql:8.4` cho phép cập nhật patch. Khi Backend chốt phiên bản, p
 
 ## 5. Flyway hiện hành
 
-[Migration directory](../backend/src/main/resources/db/migration) chứa đúng V1–V14,
+[Migration directory](../backend/src/main/resources/db/migration) chứa V1–V15,
 tên đầy đủ và schema/constraints trong [DATABASE_DESIGN](../docs/database/DATABASE_DESIGN.md).
 Không V001 placeholder. Main bật classpath:db/migration, ddl-auto=validate,
 clean-disabled=true, baseline-on-migrate=false; SQL init tắt. Startup migrate rồi validate JPA.
@@ -183,7 +183,7 @@ Người có quyền Docker vẫn đọc được env container, vì vậy chỉ
 
 Evidence tại `backend/build/s4-01b-<suffix>/evidence.json` và task logs: HEAD, resource names,
 version, counts, trạng thái, SHA-256 migrations trước/sau. Không coi count baseline là discovery cố định.
-Full MySQL suite gồm startup 13-column users, fresh V1–V14, upgrade V13→V14/backfill/constraints/
+Full MySQL suite gồm startup 13-column users, fresh V1–V15, upgrade V13→V14→V15/backfill/constraints/
 null/default/quan hệ và data preservation, Flyway validate, Hibernate validate và regression nâng cấp cũ.
 Gradle failure, failed/skipped JUnit, migration hash đổi hoặc cleanup lỗi làm gate fail;
 exception gốc được giữ khi cleanup cũng lỗi. Thiếu Docker/image là BLOCKED, không silently skip.
@@ -231,3 +231,16 @@ Production bind/firewall, Google OAuth thật qua Nginx, direct browser storage 
 historical LOCAL auto-link inventory còn pending FIX-08/release gates; backup/restore cần kiểm chứng riêng.
 Limiter per-instance/capacity fail-closed, trusted loopback/local process là giới hạn thiết kế,
 không được lấy QA PASS để tuyên bố production VERIFIED.
+
+## S4-03 / V15 acceptance
+
+[V15](../backend/src/main/resources/db/migration/V15__create_medical_services.sql) chỉ tạo
+medical_services; không seed, không đổi V1–V14 hoặc appointment. FR-16 Backend catalog đã triển khai,
+chưa full Frontend integration. Targeted MySQL service tests đã PASS.
+
+MySqlMigrationTest giữ checkpoint V13→V14/LOCAL backfill, rồi snapshot toàn bộ dữ liệu nghiệp vụ
+V14 trước khi áp dụng V15. Fresh schema kiểm chứng V14 rồi V15; re-migrate áp dụng 0 migrations.
+Hibernate application contexts validate trên V15; D11 upgrade giữ checkpoints V9→V10→V12.
+Runner không thay đổi: vẫn dùng 15 isolated schemas (tên biến S4_V14_* là tên checkpoint lịch sử),
+fail-closed, random loopback port và owner cleanup. CLI task label lịch sử được giữ nguyên;
+không cần sửa runner để đổi tên S4-03. Production release gates vẫn PENDING.
