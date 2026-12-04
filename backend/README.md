@@ -1,10 +1,14 @@
-# ClinicOS Backend — FIX-07A
+# ClinicOS Backend — FIX-07C/D Integration
 
-Source baseline: `71b31d9b71bd3242a9aa7a09cdefd369ac6baa79` (FIX-01–FIX-06, PR #59–#64).
-FR-01–FR-14 có implementation theo source, chưa hoàn tất tuyệt đối mọi acceptance criteria;
-production **PENDING PRODUCTION VERIFICATION**. Known gaps còn giữ: FR-03 kiểm tra lịch hẹn
-khi vô hiệu hóa bác sĩ; FR-05 cảnh báo hồ sơ bệnh nhân có khả năng trùng, theo
-[FEATURE_SCOPE](../docs/requirements/FEATURE_SCOPE.md).
+Source baseline tích hợp **FIX-01–FIX-06, FIX-07C & FIX-07D (Backend & Frontend)**: FR-01–FR-14 có implementation theo source
+(không tự suy diễn mọi acceptance criterion ngoài phạm vi kiểm thử đã hoàn tất);
+production **PENDING PRODUCTION VERIFICATION**.
+**FR-03 (FIX-07C Backend & Frontend PASS):** chặn vô hiệu hóa bác sĩ (`409 DOCTOR_HAS_ACTIVE_APPOINTMENTS`) khi còn lịch
+`CHECKED_IN`/`IN_PROGRESS` hoặc `PENDING`/`CONFIRMED` có `endAt > now`, kèm đồng bộ lock order
+(`specialty → user → doctor` trong `DoctorService.patch`, tương thích `patient → user → doctor` trong `AppointmentService`, `READ_COMMITTED`);
+**FR-05 (FIX-07D Backend & Frontend PASS):** cảnh báo advisory trùng bệnh nhân (`409 POSSIBLE_DUPLICATE_PATIENT`, optional `acknowledgeDuplicate=true`,
+keyset scan theo `date_of_birth`, không PII, không bypass hard conflicts; backlog đề xuất index `(date_of_birth, id)` cho migration tương lai).
+Chi tiết tại [FEATURE_SCOPE](../docs/requirements/FEATURE_SCOPE.md) và [API_CONTRACT](../docs/API_CONTRACT.md).
 
 ## Runtime và cấu trúc
 
@@ -107,11 +111,11 @@ Trusted Proxy/Nginx/Rate Limiting/Bucket Capacity thuộc FIX-05; MySQL/Playwrig
 
 ## Evidence và handoff
 
-Theo báo cáo Final Integration được bàn giao: local Unit/H2 **434**, MySQL **269**, Vitest **364**,
-default Playwright **10**, Google mock **20**, Python harness **5** PASS (1.102 lượt, count không cố định).
-GitHub-hosted CI được báo cáo 5/5 jobs SUCCESS; remote Unit/H2 count chưa xuất logs,
-không thay bằng local count. Manual MG01–MG13 báo cáo PASS có giới hạn MG12; isolated Docker
-4-tier E2E báo cáo PASS. FIX-07A chỉ audit source/tài liệu, không chạy lại hoặc chứng nhận production.
+Kết quả tích hợp **FIX-07C + FIX-07D (Backend & Frontend)** thực thi thực tế (MySQL **8.4.13** cô lập, Backend/migrations không đổi từ `0a2f01f`): local Unit/H2 **464**,
+MySQL **318**, Backend build **PASS**, Vitest **369**, default Playwright **12**, Google mock **20**
+(0 fail, 0 skipped; counts theo lần chạy, không cố định).
+Remote CI (`ClinicOS — Continuous Integration`) xác minh sau khi push; không thay remote count bằng local count.
+Manual MG01–MG13 báo cáo PASS có giới hạn MG12; isolated Docker 4-tier E2E báo cáo PASS, không chứng nhận production.
 
 FIX-08/release gates: production bind/firewall, Google thật qua Nginx, direct browser storage inspection
 MG12 và historical LOCAL auto-link inventory chưa hoàn tất. In-memory/multi-instance và local-process

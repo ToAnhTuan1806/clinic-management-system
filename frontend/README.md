@@ -85,9 +85,11 @@ Phân tuyến được điều phối thống nhất bởi `src/app.tsx` và `sr
 Cross-review `src/app.tsx` và `src/lib/navigation.ts`: cả 14 navigation routes trên đều
 map tới page cụ thể; không route hiện hành nào rơi vào `ModulePlaceholder`. Component này
 chỉ là fallback, không phải bằng chứng một màn hình mới đã triển khai đầy đủ.
-Routes/role guards không chứng minh mọi acceptance criteria: FR-03 còn thiếu kiểm tra lịch
-hẹn tương lai trước vô hiệu hóa bác sĩ; FR-05 còn thiếu cảnh báo trùng tên/điện thoại/ngày sinh.
-Xem known gaps và evidence policy tại [root README](../README.md#12-phạm-vi-đã-triển-khai-baseline-hiện-tại).
+Hai known gaps trước đây đã được đóng đầy đủ (Backend & Frontend PASS): **FR-03 (FIX-07C)** bảo vệ vô hiệu hóa bác sĩ
+(`409 DOCTOR_HAS_ACTIVE_APPOINTMENTS`, Frontend giữ trạng thái đang hoạt động và cho phép thử lại — DC16); **FR-05 (FIX-07D)**
+cảnh báo advisory trùng bệnh nhân (`409 POSSIBLE_DUPLICATE_PATIENT`, hộp thoại xác nhận replay payload với `acknowledgeDuplicate=true`,
+không tiết lộ PII, vô hiệu hóa khi đổi draft/hồ sơ/session — PD17–PD23).
+Xem chi tiết phạm vi và evidence policy tại [root README](../README.md#12-phạm-vi-đã-triển-khai-baseline-hiện-tại).
 
 ## 3. Thiết kế phiên xác thực (Auth Session Design)
 
@@ -218,7 +220,7 @@ Các script bổ trợ trong `package.json`: `npm run preview` (chạy bản bui
 ### Phân biệt hai cấu hình Playwright
 
 1. **Default mock suite (`playwright.config.ts` → `npm run test:e2e:mock`):**
-   - Khởi chạy Vite ở `http://127.0.0.1:5174` với các cờ `VITE_*_MOCK=true`, chạy toàn bộ 10 file `tests/e2e/*.spec.ts`.
+   - Khởi chạy Vite ở `http://127.0.0.1:5174` với các cờ `VITE_*_MOCK=true`, chạy toàn bộ 11 file `tests/e2e/*.spec.ts` (gồm `patients.mock.spec.ts` cho luồng cảnh báo trùng bệnh nhân FR-05).
    - Tắt `trace`, `video`, `screenshot` để không lưu payload xác thực ra đĩa.
 2. **Google OAuth mock suite (`playwright.google-auth.config.ts` → `npx --no-install playwright test -c playwright.google-auth.config.ts`):**
    - Khởi chạy Vite ở `http://127.0.0.1:5182` với `VITE_AUTH_MOCK=false`, `VITE_API_BASE_URL=http://127.0.0.1:5182`, `VITE_GOOGLE_CLIENT_ID=mock-client.apps.googleusercontent.com`.

@@ -15,12 +15,27 @@ public record PatientPatchRequest(
         Sex sex,
         @Size(max = 24) String phone,
         @Size(max = 255) String address,
-        Boolean isActive
+        Boolean isActive,
+        Boolean acknowledgeDuplicate
 ) {
+    public PatientPatchRequest(
+            Long userId,
+            String patientCode,
+            String fullName,
+            LocalDate dateOfBirth,
+            Sex sex,
+            String phone,
+            String address,
+            Boolean isActive
+    ) {
+        this(userId, patientCode, fullName, dateOfBirth, sex, phone, address, isActive, Boolean.FALSE);
+    }
+
     public PatientPatchRequest {
         patientCode = CatalogValues.code(patientCode);
         fullName = CatalogValues.trim(fullName);
         phone = CatalogValues.optionalText(phone);
         address = CatalogValues.optionalText(address);
+        acknowledgeDuplicate = Boolean.TRUE.equals(acknowledgeDuplicate);
     }
 }

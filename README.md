@@ -35,15 +35,15 @@ Hệ thống quản lý phòng khám đơn chi nhánh (**ClinicOS**), xây dựn
   - Security Headers & CSP theo từng bề mặt (API và giao diện có policy khác nhau) tại Backend (`SecurityConfig`), Frontend (`vite.config.ts`) và mẫu Nginx VPS (`deploy/nginx/clinicos.conf`).
 - **Automated QA & CI:** Pipeline GitHub Actions 5 job (`.github/workflows/ci.yml`) gồm Backend unit/H2, MySQL 8.4 integration & Flyway `V1`–`V14` fresh/upgrade (`database/qa/validate_s4_01b.py`), Frontend lint/format/Vitest/build/`npm audit`, Playwright Chromium (default mock + Google OAuth mock) và Security Scans (Gitleaks, Trivy).
 
-**Giới hạn phạm vi:** FR-01–FR-14 có implementation theo source, không phải mọi acceptance criteria đã hoàn tất.
-Known gaps từ cross-review FIX-07A: **FR-03** chưa kiểm tra lịch hẹn tương lai khi vô hiệu hóa bác sĩ;
-**FR-05** chưa có cảnh báo trùng theo tên/điện thoại/ngày sinh (chỉ unique patientCode/user link).
-Các gap cần reviewer quyết định, không tự coi đã bỏ yêu cầu. Backend có API không đồng nghĩa mọi màn hình hoàn chỉnh.
+**Giới hạn phạm vi & FIX-07C/D:** FR-01–FR-14 có implementation theo source (không tự suy diễn mọi acceptance criterion ngoài phạm vi kiểm thử đã hoàn tất). Hai known gaps trước đây đã được đóng qua FIX-07C và FIX-07D:
+- **FR-03 (FIX-07C — Doctor Deactivation Protection):** **Backend & Frontend đã triển khai và xác minh (`PASS`, PR #67 & PR #68)** — chặn vô hiệu hóa bác sĩ (`409 DOCTOR_HAS_ACTIVE_APPOINTMENTS`) khi còn lịch hẹn `CHECKED_IN`/`IN_PROGRESS` hoặc `PENDING`/`CONFIRMED` có `endAt > now`; đồng bộ lock order (`specialty → user → doctor` tại `DoctorService.patch`, tương thích `patient → user → doctor` tại `AppointmentService`, `READ_COMMITTED`); Frontend map lỗi `DOCTOR_HAS_ACTIVE_APPOINTMENTS`, giữ nguyên trạng thái đang hoạt động và cho phép thử lại sau khi xử lý lịch hẹn (DC16).
+- **FR-05 (FIX-07D — Advisory Patient Duplicate Warning):** **Backend & Frontend đã triển khai và xác minh** — cảnh báo `409 POSSIBLE_DUPLICATE_PATIENT` (không tiết lộ PII) khi tạo/cập nhật thông tin nhận dạng trùng đồng thời tên (trim/collapse whitespace/Unicode NFC/case-insensitive, giữ dấu tiếng Việt), ngày sinh (`LocalDate`) và SĐT (bỏ khoảng trắng/dấu phân cách, không suy diễn mã quốc gia) với hồ sơ khác (gồm active/inactive); hỗ trợ tùy chọn `acknowledgeDuplicate=true` không bypass hard conflicts/RBAC. Đây là **advisory warning**, không phải race-proof uniqueness protection; đề xuất backlog bổ sung index `(date_of_birth, id)` ở migration tương lai khi dữ liệu lớn.
+
 Đối chiếu `src/app.tsx` và navigation: 14 protected navigation routes hiện đều có page cụ thể;
 `ModulePlaceholder` còn là fallback, không được coi là chức năng triển khai nếu route mới rơi vào đó.
 
 **FIX-ID:** **FIX-05** = Trusted Proxy, Nginx, Rate Limiting và Bucket Capacity;
-**FIX-06** = MySQL & Playwright CI. Không gộp hai phạm vi thành cùng một FIX.
+**FIX-06** = MySQL & Playwright CI; **FIX-07C** = FR-03 Doctor Deactivation Protection; **FIX-07D** = FR-05 Patient Duplicate Warning. Không gộp các phạm vi thành cùng một FIX.
 
 ### 1.3. Kế hoạch mở rộng (Chưa triển khai)
 
@@ -286,15 +286,15 @@ npx --no-install playwright test -c playwright.google-auth.config.ts
 
 Chi tiết kiến trúc Frontend, các cờ `VITE_*` và phân biệt kiểm thử mock/real xem tại [frontend/README.md](frontend/README.md).
 
-### GitHub Actions CI (`.github/workflows/ci.yml`)
+### GitHub Actions CI — `ClinicOS — Continuous Integration` (`.github/workflows/ci.yml`)
 
 Chạy tự động trên `pull_request` (`dev`, `main`) và `push` (`dev`, `main`, `feature/**`) với 5 job:
 
-1. `backend` — Java 21 unit & H2 integration + build.
-2. `mysql-integration` — MySQL 8.4 runner self-checks + full `mysqlTest` & Flyway `V1`–`V14` fresh/upgrade.
-3. `frontend` — Node 26.13.1 `npm ci`, `lint`, `test`, `build`, `format:check`, `npm audit --audit-level=moderate`.
-4. `playwright` — Chromium default mock suite (`npm run test:e2e:mock`) + Google OAuth mock suite (`playwright.google-auth.config.ts`).
-5. `security` — Gitleaks (`v8.30.1`, toàn bộ Git history) + Trivy filesystem scan (`HIGH,CRITICAL`).
+1. `backend` (*Backend — Unit & Integration Tests*) — Java 21 unit & H2 integration + build.
+2. `mysql-integration` (*Database — MySQL & Flyway Validation*) — MySQL 8.4 runner self-checks + full `mysqlTest` & Flyway `V1`–`V14` fresh/upgrade.
+3. `frontend` (*Frontend — Quality & Build*) — Node 26.13.1 `npm ci`, `lint`, `test`, `build`, `format:check`, `npm audit --audit-level=moderate`.
+4. `playwright` (*E2E — Playwright Tests*) — Chromium default mock suite (`npm run test:e2e:mock`) + Google OAuth mock suite (`playwright.google-auth.config.ts`).
+5. `security` (*Security — Secrets & Dependency Scanning*) — Gitleaks (`v8.30.1`, toàn bộ Git history) + Trivy filesystem scan (`HIGH,CRITICAL`).
 
 ---
 
@@ -352,11 +352,12 @@ Kèm các biến bắt buộc của ứng dụng (cấp qua secret manager hoặ
 
 ### Evidence và các mục còn pending
 
-Baseline theo báo cáo Final Integration được bàn giao: local Unit/H2 **434**, MySQL **269**,
-Vitest **364**, default Playwright **10**, Google mock **20**, Python harness **5** PASS (1.102 lượt).
-Counts theo lần chạy, không cố định; FIX-07B không chạy lại các suite này.
-GitHub-hosted CI được báo cáo 5/5 jobs SUCCESS; remote Unit/H2 count chưa xuất logs,
-không thay bằng local count. Manual MG01–MG13 báo cáo PASS có giới hạn MG12;
+Kết quả tích hợp **FIX-07C + FIX-07D (Backend & Frontend)** thực thi trên baseline tích hợp `a5aceac` (MySQL **8.4.13** cô lập, Backend/migrations không đổi từ `0a2f01f`):
+local Unit/H2 **464**, MySQL **318**, Backend build **PASS**, Vitest **369**,
+default Playwright **12** (gồm `doctor-deactivation.mock.spec.ts` DC16 và `patients.mock.spec.ts` PD17–PD23), Google mock Playwright **20**, Frontend lint/format/build **PASS**
+(0 fail, 0 skipped; counts theo lần chạy, không cố định).
+Remote CI (`ClinicOS — Continuous Integration`) cần xác minh sau khi push;
+remote Unit/H2 count không được thay bằng local count. Manual MG01–MG13 báo cáo PASS có giới hạn MG12;
 isolated Docker 4-tier E2E báo cáo PASS, không chứng nhận production.
 
 **PENDING:** production bind/firewall/TLS, Google OAuth thật qua Nginx, historical LOCAL account

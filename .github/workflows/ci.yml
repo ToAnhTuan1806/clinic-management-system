@@ -1,4 +1,4 @@
-name: Sprint 1 CI
+name: ClinicOS — Continuous Integration
 
 on:
   pull_request:
@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   backend:
-    name: Backend Java 21 / unit and H2
+    name: Backend — Unit & Integration Tests
     runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:
@@ -40,7 +40,7 @@ jobs:
         run: sh ./gradlew --no-daemon build
 
   mysql-integration:
-    name: MySQL 8.4 / integration and migrations
+    name: Database — MySQL & Flyway Validation
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
@@ -71,7 +71,7 @@ jobs:
           docker volume ls -q --filter "label=clinic.qa.owner=$CLINIC_QA_OWNER" | xargs -r docker volume rm
 
   frontend:
-    name: Frontend Node 26.13.1
+    name: Frontend — Quality & Build
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
@@ -106,7 +106,7 @@ jobs:
         run: npm audit --audit-level=moderate
 
   playwright:
-    name: Playwright Chromium / default and Google mock
+    name: E2E — Playwright Tests
     runs-on: ubuntu-latest
     timeout-minutes: 25
     defaults:
@@ -157,7 +157,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   security:
-    name: Security Scans (Secrets & Dependencies)
+    name: Security — Secrets & Dependency Scanning
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

@@ -233,4 +233,135 @@ describe('Patient Mock Gateway — Role Scoping & Operations', () => {
     const reactivated = await mock.getPatient('1', signal())
     expect(reactivated.active).toBe(true)
   })
+
+  it('warns on possible duplicate (active/inactive, normalized name/phone) and honors acknowledgeDuplicate', async () => {
+    const mock = createPatientMock()
+    login('RECEPTIONIST')
+
+    // Matches active patient #1 ('Nguyễn Văn An', '1985-04-12', '0912345678') via NFD + whitespace + phone separators
+    const nfdName = '  nguyễn   VĂN  an '.normalize('NFD')
+    const dupDraft = {
+      patientCode: 'BN800001',
+      fullName: nfdName,
+      dateOfBirth: '1985-04-12',
+      sex: 'MALE' as const,
+      phone: '(091) 234-5678',
+      address: 'Hà Nội',
+    }
+    await expect(
+      mock.savePatient(undefined, dupDraft, signal()),
+    ).rejects.toMatchObject({
+      code: 'POSSIBLE_DUPLICATE_PATIENT',
+      status: 409,
+    })
+
+    // Matches inactive patient #3 ('Lê Hoàng Cường', '1978-11-03', '0903112233')
+    await expect(
+      mock.savePatient(
+        undefined,
+        {
+          patientCode: 'BN800002',
+          fullName: 'lê hoàng cường',
+          dateOfBirth: '1978-11-03',
+          sex: 'MALE',
+          phone: '0903.112.233',
+          address: '',
+        },
+        signal(),
+      ),
+    ).rejects.toMatchObject({
+      code: 'POSSIBLE_DUPLICATE_PATIENT',
+      status: 409,
+    })
+
+    // Different diacritics or +84 prefix or missing phone/DOB do NOT warn
+    await mock.savePatient(
+      undefined,
+      {
+        patientCode: 'BN800003',
+        fullName: 'Nguyen Van An',
+        dateOfBirth: '1985-04-12',
+        sex: 'MALE',
+        phone: '0912345678',
+        address: '',
+      },
+      signal(),
+    )
+    await mock.savePatient(
+      undefined,
+      {
+        patientCode: 'BN800004',
+        fullName: 'Nguyễn Văn An',
+        dateOfBirth: '1985-04-12',
+        sex: 'MALE',
+        phone: '+84 912-345-678',
+        address: '',
+      },
+      signal(),
+    )
+    await mock.savePatient(
+      undefined,
+      {
+        patientCode: 'BN800005',
+        fullName: 'Nguyễn Văn An',
+        dateOfBirth: '',
+        sex: 'MALE',
+        phone: '0912345678',
+        address: '',
+      },
+      signal(),
+    )
+
+    // Confirming with acknowledgeDuplicate=true succeeds, but NEVER bypasses PATIENT_CODE_EXISTS / USER_ALREADY_LINKED
+    const confirmed = await mock.savePatient(undefined, dupDraft, signal(), {
+      acknowledgeDuplicate: true,
+    })
+    expect(confirmed.patientCode).toBe('BN800001')
+
+    await expect(
+      mock.savePatient(
+        undefined,
+        { ...dupDraft, patientCode: 'BN000001' },
+        signal(),
+        { acknowledgeDuplicate: true },
+      ),
+    ).rejects.toMatchObject({ code: 'PATIENT_CODE_EXISTS', status: 409 })
+
+    await expect(
+      mock.savePatient(
+        undefined,
+        { ...dupDraft, patientCode: 'BN800009', userId: '10' },
+        signal(),
+        { acknowledgeDuplicate: true },
+      ),
+    ).rejects.toMatchObject({ code: 'USER_ALREADY_LINKED', status: 409 })
+
+    // PATCH unrelated field on acknowledged duplicate does NOT block, and setActive works
+    const updatedUnrelated = await mock.savePatient(
+      confirmed.id,
+      { ...dupDraft, address: 'Địa chỉ mới' },
+      signal(),
+    )
+    expect(updatedUnrelated.address).toBe('Địa chỉ mới')
+    await mock.setActive(confirmed.id, false, signal())
+
+    // PATCH changing identifying field of patient #2 to match patient #1 warns with 409
+    await expect(
+      mock.savePatient(
+        '2',
+        {
+          patientCode: 'BN000002',
+          fullName: 'Nguyễn Văn An',
+          dateOfBirth: '1985-04-12',
+          sex: 'FEMALE',
+          phone: '0912 345 678',
+          address: '45 Đường Láng',
+        },
+        signal(),
+      ),
+    ).rejects.toMatchObject({
+      code: 'POSSIBLE_DUPLICATE_PATIENT',
+      status: 409,
+    })
+  })
 })

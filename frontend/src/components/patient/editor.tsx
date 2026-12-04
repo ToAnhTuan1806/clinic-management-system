@@ -1,11 +1,14 @@
-import { useState } from 'react'
-import { AlertCircle, Check, Loader2 } from 'lucide-react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { AlertDialog } from 'radix-ui'
+import { AlertCircle, AlertTriangle, Check, Loader2 } from 'lucide-react'
+import { getAuthSnapshot, subscribeAuth } from '@/auth/session-store'
 import { DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import {
+  PatientError,
   patientMessage,
   validatePatient,
   type Patient,
@@ -17,6 +20,12 @@ import {
 
 export const selectClass =
   'h-11 w-full rounded-lg border border-input bg-background px-3 text-sm ring-offset-background transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50'
+
+interface PendingDuplicate {
+  patientId: string | undefined
+  draft: PatientDraft
+  sessionVersion: number
+}
 
 export function PatientEditor({
   patient,
@@ -30,6 +39,8 @@ export function PatientEditor({
   onBusy: (busy: boolean) => void
 }) {
   const isEditing = Boolean(patient)
+  const auth = useSyncExternalStore(subscribeAuth, getAuthSnapshot)
+  const authVersion = auth.version
 
   const [draft, setDraft] = useState<PatientDraft>({
     patientCode: patient?.patientCode ?? '',
@@ -44,6 +55,31 @@ export function PatientEditor({
   const [errors, setErrors] = useState<PatientFieldErrors>({})
   const [submitting, setSubmitting] = useState(false)
   const [serverError, setServerError] = useState<string | null>(null)
+  const [pendingDuplicate, setPendingDuplicate] =
+    useState<PendingDuplicate | null>(null)
+
+  const submittingRef = useRef(false)
+  const controllerRef = useRef<AbortController | null>(null)
+
+  const activeDuplicate =
+    pendingDuplicate &&
+    pendingDuplicate.patientId === patient?.id &&
+    pendingDuplicate.sessionVersion === authVersion
+      ? pendingDuplicate
+      : null
+
+  useEffect(() => {
+    onBusy(submitting || Boolean(activeDuplicate))
+  }, [onBusy, submitting, activeDuplicate])
+
+  useEffect(() => {
+    return () => {
+      controllerRef.current?.abort()
+      controllerRef.current = null
+      submittingRef.current = false
+      onBusy(false)
+    }
+  }, [patient?.id, authVersion, onBusy])
 
   const handleChange = (field: keyof PatientDraft, value: string) => {
     setDraft((prev) => ({
@@ -54,29 +90,70 @@ export function PatientEditor({
       setErrors((prev) => ({ ...prev, [field]: undefined }))
     }
     setServerError(null)
+    setPendingDuplicate(null)
   }
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault()
-    if (submitting) return
+  const submitDraft = async (
+    submittedDraft: PatientDraft,
+    acknowledgeDuplicate: boolean,
+  ) => {
+    if (submittingRef.current) return
 
-    const validationErrors = validatePatient(draft)
+    const validationErrors = validatePatient(submittedDraft)
     if (Object.keys(validationErrors).length > 0) {
       setErrors(validationErrors)
+      setPendingDuplicate(null)
       const firstField = Object.keys(validationErrors)[0]
       document.getElementById(`patient-field-${firstField}`)?.focus()
       return
     }
 
+    const requestSessionVersion = getAuthSnapshot().version
+    const requestPatientId = patient?.id
+    const snapshot: PatientDraft = { ...submittedDraft }
+
+    submittingRef.current = true
     setSubmitting(true)
-    onBusy(true)
     setServerError(null)
 
     const controller = new AbortController()
+    controllerRef.current = controller
     try {
-      await gateway.savePatient(patient?.id, draft, controller.signal)
+      await gateway.savePatient(
+        requestPatientId,
+        snapshot,
+        controller.signal,
+        acknowledgeDuplicate ? { acknowledgeDuplicate: true } : undefined,
+      )
+      if (
+        controller.signal.aborted ||
+        getAuthSnapshot().version !== requestSessionVersion
+      ) {
+        return
+      }
+      setPendingDuplicate(null)
       onSaved()
     } catch (error) {
+      if (
+        controller.signal.aborted ||
+        getAuthSnapshot().version !== requestSessionVersion ||
+        (error instanceof DOMException && error.name === 'AbortError')
+      ) {
+        return
+      }
+      if (
+        !acknowledgeDuplicate &&
+        error instanceof PatientError &&
+        error.code === 'POSSIBLE_DUPLICATE_PATIENT'
+      ) {
+        setPendingDuplicate({
+          patientId: requestPatientId,
+          draft: snapshot,
+          sessionVersion: requestSessionVersion,
+        })
+        return
+      }
+      setPendingDuplicate(null)
       const msg = patientMessage(error)
       setServerError(msg)
       if (
@@ -88,9 +165,36 @@ export function PatientEditor({
         setErrors(error.fields as PatientFieldErrors)
       }
     } finally {
-      setSubmitting(false)
-      onBusy(false)
+      if (controllerRef.current === controller) {
+        controllerRef.current = null
+        submittingRef.current = false
+        if (!controller.signal.aborted) {
+          setSubmitting(false)
+        }
+      }
     }
+  }
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    await submitDraft(draft, false)
+  }
+
+  const handleCancelDuplicate = () => {
+    if (submittingRef.current) return
+    setPendingDuplicate(null)
+  }
+
+  const handleConfirmDuplicate = () => {
+    if (!activeDuplicate || submittingRef.current) return
+    if (
+      activeDuplicate.patientId !== patient?.id ||
+      activeDuplicate.sessionVersion !== getAuthSnapshot().version
+    ) {
+      setPendingDuplicate(null)
+      return
+    }
+    void submitDraft(activeDuplicate.draft, true)
   }
 
   return (
@@ -256,6 +360,75 @@ export function PatientEditor({
           )}
         </Button>
       </div>
+
+      <AlertDialog.Root
+        open={Boolean(activeDuplicate)}
+        onOpenChange={(open) => {
+          if (!open) handleCancelDuplicate()
+        }}
+      >
+        {activeDuplicate && (
+          <AlertDialog.Portal>
+            <AlertDialog.Overlay className="fixed inset-0 z-[60] bg-black/50" />
+            <AlertDialog.Content
+              className="fixed top-1/2 left-1/2 z-[60] max-h-[90dvh] w-[calc(100%_-_2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-2xl border bg-popover p-6 text-popover-foreground shadow-xl"
+              onEscapeKeyDown={(event) => {
+                if (submittingRef.current) event.preventDefault()
+              }}
+            >
+              <div className="flex items-start gap-3">
+                <AlertTriangle
+                  className="mt-0.5 size-5 shrink-0 text-amber-600 dark:text-amber-400"
+                  aria-hidden="true"
+                />
+                <div className="space-y-2">
+                  <AlertDialog.Title className="text-lg font-semibold">
+                    Có thể trùng hồ sơ bệnh nhân
+                  </AlertDialog.Title>
+                  <AlertDialog.Description className="text-sm leading-relaxed text-muted-foreground">
+                    Hệ thống phát hiện có hồ sơ bệnh nhân khác trùng họ tên,
+                    ngày sinh và số điện thoại. Vui lòng kiểm tra lại thông tin
+                    trước khi lưu để tránh tạo hồ sơ trùng lặp, hoặc xác nhận
+                    nếu bạn vẫn muốn tiếp tục lưu.
+                  </AlertDialog.Description>
+                </div>
+              </div>
+
+              <div className="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end sm:gap-3">
+                <AlertDialog.Cancel asChild>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="h-11"
+                    disabled={submitting}
+                    onClick={handleCancelDuplicate}
+                  >
+                    Kiểm tra lại
+                  </Button>
+                </AlertDialog.Cancel>
+                <Button
+                  type="button"
+                  className="h-11 gap-2"
+                  disabled={submitting}
+                  onClick={handleConfirmDuplicate}
+                >
+                  {submitting ? (
+                    <>
+                      <Loader2
+                        className="size-4 animate-spin"
+                        aria-hidden="true"
+                      />
+                      <span>Đang lưu…</span>
+                    </>
+                  ) : (
+                    <span>Vẫn tiếp tục lưu</span>
+                  )}
+                </Button>
+              </div>
+            </AlertDialog.Content>
+          </AlertDialog.Portal>
+        )}
+      </AlertDialog.Root>
     </form>
   )
 }
