@@ -139,6 +139,10 @@ const conflicts: Record<
     null,
     'Chuyên khoa xung đột với dữ liệu hiện có. Vui lòng kiểm tra mã và tên.',
   ],
+  DOCTOR_HAS_ACTIVE_APPOINTMENTS: [
+    null,
+    'Bác sĩ còn lịch khám cần xử lý. Vui lòng xử lý các lịch khám trước khi ngừng hoạt động, rồi thử lại.',
+  ],
   DOCTOR_CONFLICT: [
     null,
     'Hồ sơ xung đột với dữ liệu hiện có. Vui lòng kiểm tra mã, giấy phép và tài khoản.',
