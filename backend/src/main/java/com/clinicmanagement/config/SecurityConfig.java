@@ -60,6 +60,12 @@ public class SecurityConfig {
                 .authorizeHttpRequests(authorize -> authorize
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/health").permitAll()
+                        .requestMatchers(HttpMethod.GET,"/api/v1/appointments/{id:[0-9]+}/cancellation-preview").hasAnyRole("PATIENT","RECEPTIONIST")
+                        .requestMatchers(HttpMethod.GET,"/api/v1/receipts/{id:[0-9]+}/refund-eligibility").hasRole("ADMIN")
+                        .requestMatchers(HttpMethod.GET,"/api/v1/refunds","/api/v1/refunds/{id:[0-9]+}","/api/v1/bills","/api/v1/bills/{id:[0-9]+}","/api/v1/bills/{id:[0-9]+}/receipts","/api/v1/receipts/{id:[0-9]+}","/api/v1/appointments/{id:[0-9]+}/refunds","/api/v1/appointments/{id:[0-9]+}/bill").hasAnyRole("ADMIN","RECEPTIONIST","PATIENT")
+                        .requestMatchers(HttpMethod.POST,"/api/v1/receipts/{id:[0-9]+}/refunds","/api/v1/refunds/{id:[0-9]+}/approval","/api/v1/refunds/{id:[0-9]+}/review","/api/v1/refunds/{id:[0-9]+}/completion").hasRole("ADMIN")
+                        .requestMatchers(HttpMethod.POST,"/api/v1/appointments/{id:[0-9]+}/bill","/api/v1/appointments/{id:[0-9]+}/bill/issuance","/api/v1/bills/{id:[0-9]+}/receipts").hasAnyRole("ADMIN","RECEPTIONIST")
+                        .requestMatchers(HttpMethod.GET,"/api/v1/reports/financial").hasRole("ADMIN")
                         .requestMatchers(HttpMethod.POST, "/api/v1/payment-webhooks/payos").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/payments", "/api/v1/payments/{id:[0-9]+}", "/api/v1/appointments/{id:[0-9]+}/payment").hasAnyRole("ADMIN", "RECEPTIONIST", "PATIENT")
                         .requestMatchers(HttpMethod.POST, "/api/v1/payments/*/reconciliation").hasRole("ADMIN")

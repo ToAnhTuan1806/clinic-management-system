@@ -278,3 +278,18 @@ the upgrade suite adds V16→V17 row preservation, empty financial tables, fresh
 JDBC financial tables are checked through Flyway/schema/HTTP tests, not mapped JPA entities.
 MySQL payment races use latches and explicit parent-lock gates, never random sleeps.
 Live payOS and production acceptance remain **PENDING**; automated fixtures never contact live payOS.
+
+## S4-06-A / V18 verification
+
+V18 extends immutable receipt metadata and adds refunds, bills and receipt_allocations without backfill.
+All financial FKs RESTRICT; request/reference identities survive restarts. Receipt conservation includes
+REQUESTED/APPROVED/REVIEW reservation and COMPLETED money exactly once; issued bill allocation is capped.
+See [V18 design](../docs/database/DATABASE_DESIGN.md#s4-06-a--v18-refund-and-billing-infrastructure).
+
+Run `python database/qa/validate_s4_01b.py --task-id S4-06-A --cleanup` for full Unit/H2, MySQL and build.
+The runner retains isolation/ownership guards and delegates Gradle through the existing 429 retry helper.
+Historical checkpoints now include fresh V1–V18 and V17→V18 row/receipt identity preservation with no
+fabricated financial rows. MySqlFinancialTest uses latch-driven lock races and a concurrent consistent
+report snapshot test. H2 fixture mirrors V18 constraints; real MySQL remains the concurrency/schema gate.
+Only this run's labeled container/volume are cleaned up. No production DB or actual bank transfer.
+Live payOS / Production Acceptance and S4-07 gates remain PENDING.

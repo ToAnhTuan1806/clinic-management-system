@@ -40,7 +40,7 @@ class AppointmentServiceTest {
     private final org.springframework.transaction.PlatformTransactionManager transactions = mock(org.springframework.transaction.PlatformTransactionManager.class);
     private final AppointmentService service = new AppointmentService(
             appointmentRepository, scheduleRepository, doctorRepository, patientRepository, userRepository, entityManager,
-            mock(NotificationService.class), mock(AuditLogService.class), mock(com.clinicmanagement.config.CheckoutConfiguration.class), holds, java.time.Clock.systemUTC(), transactions);
+            mock(NotificationService.class), mock(AuditLogService.class), mock(com.clinicmanagement.config.CheckoutConfiguration.class), holds, java.time.Clock.systemUTC(), transactions, mock(FinancialService.class));
 
     private User patientUser;
     private Patient patient;

@@ -102,7 +102,7 @@ def main(task_id='S4-01B-FIX-01', concurrency_only=False, mysql_only=False, clea
                         for key, schema in schemas.items() if key != 'DB_URL')
         require(run(root_sql, input=sql), 'Cannot provision isolated QA schemas')
 
-        gradle = ['cmd', '/c', str(BACKEND / 'gradlew.bat')] if os.name == 'nt' else ['sh', str(BACKEND / 'gradlew')]
+        gradle = [sys.executable, '-B', str(ROOT / '.github/scripts/gradle_retry.py')]
         tasks = ('mysqlTest',) * 3 if concurrency_only else ('mysqlTest',) if mysql_only else ('test', 'mysqlTest')
         for iteration, task in enumerate(tasks, 1):
             print(f'Running Gradle {task} (--rerun-tasks)', flush=True)
@@ -182,7 +182,7 @@ def main(task_id='S4-01B-FIX-01', concurrency_only=False, mysql_only=False, clea
 if __name__ == '__main__':
     import argparse
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--task-id', default='S4-01B-FIX-01', choices=['S4-05-A', 'S4-01B-FIX-01', 'S4-01B-FIX-03', 'S4-01B-FIX-03-INTEGRATION', 'S4-01B-FIX-06', 'S4-01B-FIX-06-CI'])
+    parser.add_argument('--task-id', default='S4-01B-FIX-01', choices=['S4-06-A', 'S4-05-A', 'S4-01B-FIX-01', 'S4-01B-FIX-03', 'S4-01B-FIX-03-INTEGRATION', 'S4-01B-FIX-06', 'S4-01B-FIX-06-CI'])
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument('--concurrency-only', action='store_true', help='Run the MySQL concurrency suite three times')
     modes.add_argument('--mysql-only', action='store_true', help='Run all MySQL tests without repeating Unit/H2 or build')

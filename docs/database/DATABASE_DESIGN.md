@@ -715,3 +715,34 @@ commit atomically. At or after hold deadline, even an earlier received webhook c
 Provider create/get/cancel and webhook proof lookup are outside DB transactions. Recovery looks up the
 same orderCode; no additional order is created. Cancellation is best effort and does not prove no future
 transfer can arrive. Reconciliation requests invalidate any prior lease so a stale worker cannot clear them.
+
+## S4-06-A — V18 refund and billing infrastructure
+
+V18 preserves V1–V17 bytes, rows, provider receipt uniqueness and history; no monetary backfill or seeds.
+It adds nullable SERVICE cancellation entitlement/retained snapshots to appointments, guarded by a CHECK
+requiring CANCELLED state, nonnegative amounts and retained = eligible − refund. Historical rows stay null.
+
+| Table | Constraints / durable identity |
+| --- | --- |
+| refunds | RESTRICT receipt FK, nullable payment/appointment FKs, positive BIGINT amount ≤ eligible snapshot; REQUESTED/APPROVED/COMPLETED/REVIEW; policy/reason; approval/completion actors/times; UNIQUE automatic cancellation policy key; creator/requestKey/fingerprint; globally UNIQUE transfer reference; completer/requestKey/fingerprint; version; state CHECKs require approval and completion metadata |
+| bills | UNIQUE appointment, UNIQUE code, creator/requestKey/fingerprint; DRAFT/ISSUED; SERVICE/CANCELLATION_FEE/NO_SHOW_FEE; service ID/name and nonnegative amount snapshot; mock provenance; issuer/time iff ISSUED; version; RESTRICT appointment/service/actor FKs |
+| receipt_allocations | Positive BIGINT amount, RESTRICT receipt and bill FKs; UNIQUE receipt (one receipt belongs to one appointment/bill); UTC created_at |
+| cash_receipts extension | Provider widened to MOCK/PAYOS/CASH/BANK_MANUAL; nullable original order/link for manual receipts only; origin_bill/creator/requestKey/fingerprint with RESTRICT FKs and UNIQUE creator/key. Identity CHECK requires original provider identity without manual metadata, or manual identity without provider order. Existing UNIQUE(provider,channel,transaction_reference), amount/reconciliation constraints and immutable values remain |
+
+All new financial FKs RESTRICT update/delete; timestamp precision is UTC microseconds. Issued bill
+snapshots and provider receipts have no mutation API. Individual money uses BIGINT; cross-row sums use
+Java BigInteger. Row CHECKs do not replace cross-row conservation: services recheck allocations + all
+reserved/completed refund amounts ≤ receipt, allocations ≤ bill, under ordered database locks.
+REVIEW retains its reservation; completion changes its classification without consuming money twice.
+
+Financial writes acquire Specialty/Service → Patient → Users ordered (including immutable owner and
+actor) → Doctor → Schedule → Appointment → PaymentOrder → Receipts ordered → Refunds → Bill →
+Allocations → audit/notification. Parent locks serialize concurrent settlement, cancellation, reschedule,
+billing and collection. Unlinked receipts lock actor then receipt/refunds without inventing appointment
+ownership. JPA appointment flush precedes refund inserts; FK parents/actors are already locked before
+JDBC writes in the same transaction. Provider calls remain outside transactions. Reports use a single
+REPEATABLE_READ snapshot, not independent summaries that can observe different financial states.
+
+Fresh V1–V18 and V17→V18 tests preserve old values (including a verified synthetic V17 receipt), validate
+Flyway/Hibernate, assert empty new money tables and retain receipt uniqueness/positive amount/FK checks.
+See [current financial API](../API_CONTRACT.md#s4-06-a--refund-internal-billing-and-financial-reporting).

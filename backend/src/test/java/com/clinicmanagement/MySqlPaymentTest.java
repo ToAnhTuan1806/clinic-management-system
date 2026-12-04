@@ -74,7 +74,7 @@ class MySqlPaymentTest extends PaymentHttpTestSupport {
     }
     @Test void cancellationWinningKeepsMoneyWithoutRevival() throws Exception {
         var p=order();worker.runOrder(p.id());var event=event(p,"cancel-race");
-        var result=ordered(()->send("POST","/api/v1/appointments/"+p.appointmentId()+"/cancellation",Map.of("expectedVersion",0,"reason","Synthetic"),Role.PATIENT),()->{worker.processEvent(event);return true;});
+        var result=ordered(()->send("POST","/api/v1/appointments/"+p.appointmentId()+"/cancellation",cancellation(""+p.appointmentId(),0,"Synthetic",Role.PATIENT),Role.PATIENT),()->{worker.processEvent(event);return true;});
         assertThat(((java.net.http.HttpResponse<?>)result.getFirst()).statusCode()).isEqualTo(200);assertThat(count("cash_receipts")).isOne();assertThat(payments.find(p.id()).orElseThrow().status()).isEqualTo("PENDING");
     }
     @Test void reconciliationAndWebhookSerializeTheSameReceipt() throws Exception {
@@ -89,7 +89,7 @@ class MySqlPaymentTest extends PaymentHttpTestSupport {
     }
     @Test void settlementWinningMakesConcurrentOldVersionCancellationConflict() throws Exception {
         var p=order();worker.runOrder(p.id());var event=event(p,"settle-cancel-race");
-        var result=ordered(()->{worker.processEvent(event);return true;},()->send("POST","/api/v1/appointments/"+p.appointmentId()+"/cancellation",Map.of("expectedVersion",0,"reason","Synthetic"),Role.PATIENT));
+        var result=ordered(()->{worker.processEvent(event);return true;},()->send("POST","/api/v1/appointments/"+p.appointmentId()+"/cancellation",cancellation(""+p.appointmentId(),0,"Synthetic",Role.PATIENT),Role.PATIENT));
         assertThat(((java.net.http.HttpResponse<?>)result.getLast()).statusCode()).isEqualTo(409);assertThat(payments.find(p.id()).orElseThrow().status()).isEqualTo("PAID");
     }
     @Test void providerCancelCannotDiscardConcurrentVerifiedMoney() throws Exception {

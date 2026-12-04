@@ -86,7 +86,7 @@ abstract class PaymentHttpTestSupport extends CheckoutHttpTestSupport {
     @Test void cancellationDoesNotLoseLateMoneyOrExposeQr() throws Exception {
         var p=order();worker.runOrder(p.id());
         long version=jdbc.queryForObject("SELECT version FROM appointments WHERE id=?",Long.class,p.appointmentId());
-        data(send("POST","/api/v1/appointments/"+p.appointmentId()+"/cancellation",Map.of("expectedVersion",version,"reason","Synthetic"),Role.PATIENT),200);
+        data(send("POST","/api/v1/appointments/"+p.appointmentId()+"/cancellation",cancellation(""+p.appointmentId(),version,"Synthetic",Role.PATIENT),Role.PATIENT),200);
         credit(p,"cancelled-1",50000);assertThat(count("cash_receipts")).isOne();assertThat(payments.find(p.id()).orElseThrow().status()).isEqualTo("PENDING");
     }
     @Test void unknownOrderRequiresVerifiedProviderTransaction() {
