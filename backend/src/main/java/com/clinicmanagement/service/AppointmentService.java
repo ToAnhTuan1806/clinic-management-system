@@ -115,7 +115,14 @@ public class AppointmentService {
                 .orElseThrow(ManagementException::missing);
 
         // Validate the refreshed schedule only after preceding slot/schedule writers commit.
-        doctorRepository.findLocked(schedule.getDoctor().getId()).orElseThrow(ManagementException::missing);
+        lockAppointmentParents(targetPatient.getId(), schedule.getDoctor().getId());
+        if (actor.role() == Role.PATIENT && (targetPatient.getUser() == null
+                || !actor.id().equals(targetPatient.getUser().getId()))) {
+            throw ManagementException.missing();
+        }
+        if (!targetPatient.isActive()) {
+            throw new ManagementException(HttpStatus.CONFLICT, "PATIENT_INACTIVE", "Patient profile is inactive.");
+        }
         entityManager.refresh(schedule);
 
         if (schedule.getStatus() != ScheduleStatus.ACTIVE) {
@@ -311,7 +318,7 @@ public class AppointmentService {
 
         Appointment appointment = appointmentRepository.findById(appointmentId)
                 .orElseThrow(ManagementException::missing);
-        doctorRepository.findLocked(appointment.getDoctor().getId()).orElseThrow(ManagementException::missing);
+        lockAppointmentParents(appointment.getPatient().getId(), appointment.getDoctor().getId());
         // findById reuses the managed entity; refresh before all validations and no-op returns.
         entityManager.refresh(appointment);
 
@@ -439,7 +446,7 @@ public class AppointmentService {
 
         Appointment appointment = appointmentRepository.findById(appointmentId)
                 .orElseThrow(ManagementException::missing);
-        doctorRepository.findLocked(appointment.getDoctor().getId()).orElseThrow(ManagementException::missing);
+        lockAppointmentParents(appointment.getPatient().getId(), appointment.getDoctor().getId());
         entityManager.refresh(appointment);
 
         if (actor.role() == Role.PATIENT) {
@@ -491,7 +498,7 @@ public class AppointmentService {
         }
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     @PreAuthorize("hasRole('RECEPTIONIST')")
     public AppointmentResponse confirmAppointment(AuthenticatedUser actor, Long appointmentId, AppointmentTransitionRequest request) {
         if (request == null) {
@@ -504,7 +511,7 @@ public class AppointmentService {
         Appointment appointment = appointmentRepository.findById(appointmentId)
                 .orElseThrow(ManagementException::missing);
 
-        doctorRepository.findLocked(appointment.getDoctor().getId()).orElseThrow(ManagementException::missing);
+        lockAppointmentParents(appointment.getPatient().getId(), appointment.getDoctor().getId());
         entityManager.refresh(appointment);
         Appointment fresh = appointment;
 
@@ -541,7 +548,7 @@ public class AppointmentService {
         }
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     @PreAuthorize("hasRole('RECEPTIONIST')")
     public AppointmentResponse checkInAppointment(AuthenticatedUser actor, Long appointmentId, AppointmentTransitionRequest request) {
         if (request == null) {
@@ -554,7 +561,7 @@ public class AppointmentService {
         Appointment appointment = appointmentRepository.findById(appointmentId)
                 .orElseThrow(ManagementException::missing);
 
-        doctorRepository.findLocked(appointment.getDoctor().getId()).orElseThrow(ManagementException::missing);
+        lockAppointmentParents(appointment.getPatient().getId(), appointment.getDoctor().getId());
         entityManager.refresh(appointment);
         Appointment fresh = appointment;
 
@@ -613,7 +620,7 @@ public class AppointmentService {
         }
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     @PreAuthorize("hasRole('RECEPTIONIST')")
     public AppointmentResponse markNoShow(AuthenticatedUser actor, Long appointmentId, AppointmentTransitionRequest request) {
         if (request == null) {
@@ -626,7 +633,7 @@ public class AppointmentService {
         Appointment appointment = appointmentRepository.findById(appointmentId)
                 .orElseThrow(ManagementException::missing);
 
-        doctorRepository.findLocked(appointment.getDoctor().getId()).orElseThrow(ManagementException::missing);
+        lockAppointmentParents(appointment.getPatient().getId(), appointment.getDoctor().getId());
         entityManager.refresh(appointment);
         Appointment fresh = appointment;
 
@@ -664,6 +671,18 @@ public class AppointmentService {
         } catch (org.springframework.orm.ObjectOptimisticLockingFailureException | jakarta.persistence.OptimisticLockException ex) {
             throw new ManagementException(HttpStatus.CONFLICT, "VERSION_CONFLICT", "Appointment has been modified by another concurrent transaction.");
         }
+    }
+
+    private void lockAppointmentParents(Long patientId, Long id) {
+        // Patient relinking also locks patient before user; acquire this FK parent before the doctor user.
+        Patient patient = patientRepository.findLocked(patientId).orElseThrow(ManagementException::missing);
+        entityManager.refresh(patient);
+        DoctorRepository.Links links = doctorRepository.findLinks(id).orElseThrow(ManagementException::missing);
+        // Notification recipient FKs require user locks too; match profile writers' user -> doctor order.
+        userRepository.findLocked(links.getUserId()).orElseThrow(ManagementException::missing);
+        Doctor doctor = doctorRepository.findLocked(id).orElseThrow(ManagementException::missing);
+        // Entity graphs may have cached an active doctor before waiting; refreshing a schedule is insufficient.
+        entityManager.refresh(doctor);
     }
 
     private Long parsePositiveLong(String value, String errorMessage) {
