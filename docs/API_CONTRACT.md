@@ -1,10 +1,12 @@
-# API Contract — Clinic Management System (D01–D11)
+# API Contract — ClinicOS (FR-01–FR-14, FIX-01–FIX-06)
 
-Nghiệm thu **CL-D11-BE**, kế thừa Auth/JWT, danh mục, Profile/Patients, lịch làm việc,
-đặt/đổi/hủy và tiếp nhận lịch hẹn, hồ sơ khám D10. D11 bổ sung lịch sử và công bố hồ sơ.
-Contract chính thức cho FE Sprint 3, cập nhật ngày **2026-11-22**.
-`IMPLEMENTED` chỉ áp dụng cho phần đã có code và kiểm thử; `PROPOSED` chưa phải API sử dụng được.
+Đồng bộ FIX-07A theo source tại `71b31d9b71bd3242a9aa7a09cdefd369ac6baa79`.
+`IMPLEMENTED` là có source; `VERIFIED` phải gắn với lần kiểm thử và môi trường cụ thể;
+`PROPOSED`/`PLANNED` chưa sử dụng được. Production vẫn **PENDING PRODUCTION VERIFICATION**.
 Phạm vi chức năng: [FR-01–FR-14](requirements/FEATURE_SCOPE.md).
+IMPLEMENTED không có nghĩa mọi acceptance criteria đã hoàn tất. Known gaps: FR-03 chưa kiểm tra
+lịch hẹn tương lai khi vô hiệu hóa bác sĩ; FR-05 chưa cảnh báo hồ sơ có khả năng trùng.
+Hai nghiệp vụ này vẫn cần reviewer quyết định, không được coi là đã triển khai hoặc tự bỏ yêu cầu.
 
 ## 1. Quy ước chung
 
@@ -13,7 +15,7 @@ Phạm vi chức năng: [FR-01–FR-14](requirements/FEATURE_SCOPE.md).
   DELETE chỉ dùng khi mô hình cho phép xóa, không dùng để xóa lịch sử khám.
 - User, Doctor, Specialty, Patient, DoctorSchedule, Appointment, MedicalRecord dùng PK BIGINT signed; API trả id và id liên kết dạng chuỗi
   để tránh mất chính xác ở JavaScript. Request id liên kết dùng chuỗi số nguyên dương trong phạm vi BIGINT signed.
-  V1–V10 đã tích hợp, gồm bảng hồ sơ khám V9 và công bố/backfill V10;
+  V1–V14 đã tích hợp, gồm hồ sơ/release, đơn mô phỏng, notifications, audit và Google identity;
   migration do Database/QA sở hữu và không bị sửa.
 - Ngày: `YYYY-MM-DD`; thời điểm: ISO-8601 UTC, ví dụ `2026-11-20T02:00:00Z`.
   FE hiển thị theo `Asia/Ho_Chi_Minh`, không gửi thời điểm thiếu offset.
@@ -22,26 +24,26 @@ Phạm vi chức năng: [FR-01–FR-14](requirements/FEATURE_SCOPE.md).
 - Không nhận trực tiếp JPA entity làm request/response; dùng DTO và Bean Validation;
   giới hạn trường có thể ghi để ngăn cập nhật role/owner trái phép.
 - Không trả mật khẩu/hash/token nội bộ, stack trace, SQL hoặc URL kết nối.
-- Quy ước cụ thể tại các mục **IMPLEMENTED D02/D03/D04/D06/D07** là contract đang sử dụng.
+- Quy ước cụ thể tại các mục **IMPLEMENTED** là contract đang sử dụng.
   Các endpoint và mẫu nghiệp vụ ghi **PROPOSED** chưa được triển khai.
 
 ## 2. HTTP status
 
-| Status | Ý nghĩa |
-| --- | --- |
-| 200 | Đọc hoặc cập nhật thành công, có body |
-| 201 | Tạo mới thành công; trả Location và resource |
-| 204 | Thành công không có body (ví dụ logout/đánh dấu đọc khi đã thống nhất) |
-| 400 | JSON sai cú pháp, kiểu dữ liệu hoặc validation thất bại |
-| 401 | Chưa xác thực hoặc thông tin xác thực không hợp lệ/hết hạn |
-| 403 | Đã xác thực nhưng thiếu quyền, hoặc CORS ngoài allowlist (`CORS_REJECTED`) |
-| 404 | Không tìm thấy resource trong phạm vi người dùng được xem |
-| 405 | Resource tồn tại nhưng method không được hỗ trợ, khi đã qua security |
-| 409 | Trùng email/mã/tên/license, liên kết không hợp lệ hoặc xung đột trạng thái/ràng buộc dữ liệu |
-| 415 | Content-Type không được hỗ trợ |
-| 429 | Vượt giới hạn request, dự kiến khi thêm rate limit |
-| 500 | Lỗi không dự kiến, thông điệp an toàn cho client |
-| 503 | Phụ thuộc không sẵn sàng, chỉ áp dụng khi có readiness/cơ chế tương ứng |
+| Status | Ý nghĩa                                                                                      |
+| ------ | -------------------------------------------------------------------------------------------- |
+| 200    | Đọc hoặc cập nhật thành công, có body                                                        |
+| 201    | Tạo mới thành công; trả Location và resource                                                 |
+| 204    | Chưa có endpoint hiện hành dùng status này; đánh dấu đọc trả 200, logout chỉ ở client        |
+| 400    | JSON sai cú pháp, kiểu dữ liệu hoặc validation thất bại                                      |
+| 401    | Chưa xác thực hoặc thông tin xác thực không hợp lệ/hết hạn                                   |
+| 403    | Đã xác thực nhưng thiếu quyền, hoặc CORS ngoài allowlist (`CORS_REJECTED`)                   |
+| 404    | Không tìm thấy resource trong phạm vi người dùng được xem                                    |
+| 405    | Resource tồn tại nhưng method không được hỗ trợ, khi đã qua security                         |
+| 409    | Trùng email/mã/tên/license, liên kết không hợp lệ hoặc xung đột trạng thái/ràng buộc dữ liệu |
+| 415    | Content-Type không được hỗ trợ                                                               |
+| 429    | Limiter từ chối quota/capacity; RATE_LIMIT_EXCEEDED                                          |
+| 500    | Lỗi không dự kiến, thông điệp an toàn cho client                                             |
+| 503    | Google login chưa cấu hình GOOGLE_CLIENT_ID: GOOGLE_AUTH_NOT_CONFIGURED                      |
 
 Không trả 200 kèm cờ lỗi. D02 dùng Bearer header, không có cookie xác thực; CSRF được tắt.
 Thiếu/sai JWT ở API bảo vệ trả 401; JWT hợp lệ nhưng request không được cấp quyền trả 403.
@@ -78,6 +80,14 @@ Response có body thành công dùng `{"data": ...}`. **IMPLEMENTED D03/D04** ch
 
 #### Google Sign-In — S4-01B-FIX-02
 
+`idToken` bắt buộc, không blank, tối đa 4096 ký tự. JSON sai/trường thừa: 400 HTTP_400;
+Bean Validation: 400 VALIDATION_FAILED. `NimbusGoogleIdTokenVerifier` lấy JWKS Google,
+chỉ chấp nhận **RS256**; issuer chính xác `https://accounts.google.com` hoặc `accounts.google.com`;
+audience phải chứa `GOOGLE_CLIENT_ID`. Bắt buộc expiration, sub/email không blank,
+`email_verified` Boolean true; timestamp validator kiểm tra exp/nbf với tolerance mặc định.
+Không áp dụng zero-grace của JWT ứng dụng cho Google token.
+Invalid token: **401 INVALID_GOOGLE_TOKEN**; thiếu Client ID: **503 GOOGLE_AUTH_NOT_CONFIGURED**.
+
 `POST /api/v1/auth/google` (public), body `{ "idToken": "<Google ID token>" }`.
 Success uses the same `data` envelope, Bearer token and lifetime as LOCAL login.
 The backend verifies the token before opening the database transaction; frontend-supplied
@@ -103,7 +113,7 @@ creation policy is unchanged: `email_verified` alone does not prove current owne
 non-Gmail/non-Workspace mailbox and never authorizes linking a LOCAL account.
 See [Google server token verification guidance](https://developers.google.com/identity/gsi/web/guides/verify-google-id-token).
 
-Chỉ có ba API auth dưới đây đã triển khai. Ví dụ dùng placeholder, không chứa mật khẩu/token thật.
+Cùng Google ở trên, bốn API auth đã triển khai là register/login/google/me. Ví dụ dùng placeholder.
 Register/login phải gửi `Content-Type: application/json`; không gửi Bearer cũ/hết hạn đến API public.
 Spring Security vẫn kiểm tra Bearer nếu client tự gửi header đó, kể cả trên route public.
 
@@ -140,7 +150,7 @@ Thành công **201**, Location `/api/v1/auth/me` (đọc sau khi đăng nhập),
 ```
 
 Không tự đăng nhập hoặc cấp token sau register. Email trùng sau chuẩn hóa trả
-**409 EMAIL_ALREADY_EXISTS**; payload/validation lỗi trả 400.
+**409 EMAIL_ALREADY_EXISTS** kể cả email của tài khoản GOOGLE; payload/validation lỗi trả 400.
 UNIQUE ở DB bảo vệ cả hai request đăng ký đồng thời.
 
 **POST /api/v1/auth/login — public**
@@ -214,6 +224,40 @@ BE kiểm tra DB trên mỗi request; token của user đã xóa/khóa bị từ
 | 409 | EMAIL_ALREADY_EXISTS | Email canonical đã tồn tại |
 
 Lỗi từ Bearer authentication có header `WWW-Authenticate: Bearer`, không echo token hoặc lỗi parser.
+
+#### Rate limiting và trust boundary — IMPLEMENTED FIX-05
+
+POST `/api/v1/auth/login` và `/api/v1/auth/google` chia sẻ **10 request/60 giây/IP**;
+POST `/api/v1/auth/register` có quota riêng **5 request/60 giây/IP**. Tính cả request lỗi
+trước controller. Defaults: `RATE_LIMIT_ENABLED=true`, `RATE_LIMIT_LOGIN_MAX=10`,
+`RATE_LIMIT_REGISTER_MAX=5`, `RATE_LIMIT_WINDOW_SECONDS=60`; số được clamp tối thiểu 1.
+
+- `TRUSTED_PROXY_ENABLED=false`: dùng socket peer, bỏ qua forwarded headers.
+- Khi bật, `TRUSTED_PROXY_ADDRESSES` là danh sách IP literal cụ thể phân cách dấu phẩy;
+  không CIDR/wildcard/hostname; cấu hình sai làm startup thất bại.
+- Chỉ peer thuộc allowlist mới được cung cấp đúng một `X-Real-IP` chứa một IP literal.
+  Thiếu/trùng/sai/comma/port/bracket/zone-id fallback về peer. Không tin X-Forwarded-For
+  hoặc Forwarded. Direct client ngoài allowlist không đổi bucket bằng header.
+- IPv4/IPv6 được chuẩn hóa, kể cả IPv4-mapped IPv6; IPv4 leading zero bị từ chối.
+  Peer không parse được dùng `unknown`; không DNS lookup.
+- In-memory theo instance, **MAX_BUCKETS = 10.000**. Admission đồng bộ, chỉ dọn bucket
+  hết hạn; đầy bucket còn hạn thì key IP/scope mới **fail-closed 429**. Key hiện có vẫn
+  theo quota. Restart xóa state; nhiều instance không chia sẻ quota toàn cục.
+
+Backend 429 dùng RFC 9457 `application/problem+json`, type about:blank, title Too Many Requests,
+status 429, code `RATE_LIMIT_EXCEEDED`, detail và instance; `Retry-After` số giây ít nhất 1,
+`Cache-Control: no-store`. Security chain cấp nosniff, X-Frame-Options DENY,
+CSP `default-src 'none'; frame-ancestors 'none'`, Referrer-Policy no-referrer,
+Permissions-Policy tắt geolocation/microphone/camera; HSTS chỉ HTTPS.
+Retry-After là thời gian chờ gợi ý, không bảo đảm request kế tiếp thành công.
+CORS hiện chỉ expose Location, chưa expose Retry-After cho JavaScript khác origin.
+
+[Nginx template](../deploy/nginx/clinicos.conf) có quota độc lập: auth chung 10r/m burst 5,
+API chung 60r/m burst 30. Nginx 429 cùng code/no-store nhưng không có instance,
+Retry-After cố định 6 giây (auth)/1 giây (API), dùng security headers của Nginx
+(CSP giao diện, Referrer-Policy strict-origin-when-cross-origin).
+Backend 429 đi qua vì proxy_intercept_errors mặc định off. Nginx ghi đè X-Real-IP bằng socket client.
+Trust loopback không bảo vệ khỏi local process không đáng tin; production bind/firewall chưa xác minh.
 
 ### 3.2 Specialties và Doctors — IMPLEMENTED D03
 
@@ -410,7 +454,7 @@ Bổ sung API hồ sơ cá nhân (FR-02) và quản lý bệnh nhân (FR-05) v�
 | `/api/v1/me/patient-profile` | GET | 403 ACCESS_DENIED | 403 ACCESS_DENIED | 403 ACCESS_DENIED | Cho phép (chưa link: 404) |
 
 - Tất cả endpoint yêu cầu JWT Bearer hợp lệ từ user `ACTIVE`; thiếu token trả 401 `AUTHENTICATION_REQUIRED`, token sai/hết hạn trả 401 `INVALID_ACCESS_TOKEN`.
-- DOCTOR chưa có cơ chế assignment trong Sprint 1: mặc định deny 403 `ACCESS_DENIED` trên `/api/v1/patients` và `/api/v1/patients/{id}`.
+- DOCTOR không được truy cập trực tiếp patient directory/detail: deny 403 `ACCESS_DENIED` trên `/api/v1/patients` và `/api/v1/patients/{id}`.
 - PATIENT không có quyền đọc danh sách bệnh nhân chung (GET `/patients` nhận 403). Khi gọi `GET /patients/{id}`, nếu `{id}` không thuộc user của mình, trả 404 `RESOURCE_NOT_FOUND` (không làm lộ sự tồn tại của bản ghi người khác).
 - PATIENT gọi `GET /me/patient-profile`: trả hồ sơ bệnh nhân liên kết chính mình. Nếu chưa có liên kết, trả 404 `RESOURCE_NOT_FOUND`; không tự tạo hoặc ghép hồ sơ giả định.
 
@@ -829,6 +873,26 @@ Response 201 (hoặc 200 khi replay idempotent):
 | 409 | IDEMPOTENCY_CONFLICT | Dùng lại `requestKey` nhưng nội dung payload đặt hẹn khác với lần gửi trước |
 | 409 | SCHEDULE_HAS_APPOINTMENTS | Không thể khóa hoặc điều chỉnh thời gian ca làm việc khi đã có lịch hẹn phát sinh |
 
+#### Concurrency hardening — IMPLEMENTED FIX-03
+
+`book`, `reschedule`, `cancel`, `DoctorScheduleService.patch` dùng READ_COMMITTED tại method,
+không đổi isolation toàn ứng dụng. Khóa Doctor PESSIMISTIC_WRITE tuần tự hóa booking/đổi/hủy/khóa ca;
+Trong AppointmentService, refresh appointment/schedule đã đọc sau khóa trước validation/no-op,
+refresh cả target schedule khi đổi slot. Schedule patch đọc lại appointments dưới READ_COMMITTED sau khóa, từ chối block/đổi geometry
+làm mất lịch hoạt động với 409 SCHEDULE_HAS_APPOINTMENTS.
+
+Unique `(doctor_id, active_slot_start_utc)` bảo vệ slot; chỉ CANCELLED giải phóng slot.
+Unique `(created_by, request_key)` bảo vệ retry: cùng fingerprint trả lịch cũ;
+khác fingerprint 409 IDEMPOTENCY_CONFLICT, tranh slot 409 SLOT_ALREADY_BOOKED.
+`@Version`/expectedVersion chống ghi đè: 409 VERSION_CONFLICT.
+Đổi/hủy chỉ PENDING/CONFIRMED trước start, trong scope ownership.
+Same-slot no-op chỉ khi **PENDING**, cùng schedule/start/end và version hiện tại: 200,
+giữ version, không notification/audit. Version cũ vẫn 409 trước no-op.
+CONFIRMED đổi về cùng slot vẫn reset PENDING, tăng version. Hủy lặp: version cũ 409 VERSION_CONFLICT;
+version hiện tại trên CANCELLED 409 INVALID_STATE_TRANSITION.
+Flush appointment trước success notification/audit với version mới, cùng transaction;
+rollback không để success event, replay/no-op không phát event.
+
 ### 3.6. Quản lý Đổi lịch và Hủy lịch khám (CL-D08-BE) — IMPLEMENTED D08
 
 Chức năng hoàn thiện quy trình đổi lịch và hủy lịch khám (FR-07/FR-08 foundation), kế thừa cấu trúc từ D07 với bảo vệ concurrency và optimistic locking:
@@ -1037,7 +1101,7 @@ Payload:
 **Quy tắc nghiệp vụ & Concurrency D09**:
 1. **Phân quyền nghiêm ngặt**: Chỉ `RECEPTIONIST` có quyền thực hiện. Các vai trò `ADMIN`, `DOCTOR`, `PATIENT` đều bị từ chối với 403 `ACCESS_DENIED`. Chưa đăng nhập trả 401 `AUTHENTICATION_REQUIRED`.
 2. **Khóa đồng thời đa tầng**: Tái sử dụng khóa bi quan `PESSIMISTIC_WRITE` trên entity `Doctor` cha và kiểm soát phiên bản lạc quan qua `@Version`.
-3. **Idempotency & Check-in trùng request**: Hai request check-in đồng thời hoặc check-in lặp đều trả về 200 OK với trạng thái `CHECKED_IN` mà không gây xung đột hay lỗi dữ liệu.
+3. **Idempotency & Check-in trùng request**: Khi đã CHECKED_IN, expectedVersion không lớn hơn version hiện tại trả 200 hiện có, không tăng version/event; version tương lai vẫn 409 VERSION_CONFLICT.
 4. **Bảo toàn dữ liệu**: Không can thiệp hoặc thay đổi `appointment.reason` khám ban đầu, không tạo hồ sơ bệnh án (medical record) tại D09.
 5. **Schema Migration V8**: Thêm các cột `confirmed_at`, `confirmed_by`, `checked_in_at`, `checked_in_by`, `no_show_at`, `no_show_by` cùng các khóa ngoại và check constraints tương ứng, giữ nguyên vẹn logic generated column và unique slot của V6.
 
@@ -1166,11 +1230,12 @@ Triển khai API quản lý đơn thuốc mô phỏng (FR-11) liên kết 1-1 v�
 | `/api/v1/medical-records/{id}/prescription` | `PUT` | DOCTOR assigned | Tạo mới / Cập nhật toàn bộ đơn thuốc mô phỏng | **IMPLEMENTED D12** |
 
 #### Quy tắc nghiệp vụ và ràng buộc:
+
 - **Phân quyền & Kiểm soát truy cập (RBAC & Ownership):**
-  - `DOCTOR (assigned)`: Được phép `GET` và `PUT` khi ca khám đang diễn ra (`IN_PROGRESS`). Khi ca khám đang diễn ra, cờ `editable: true`. Khi hồ sơ đã hoàn tất (`COMPLETED`), `editable: false` và không được phép `PUT` nữa (trả 409 `INVALID_STATE_TRANSITION`).
-  - `PATIENT (self)`: Chỉ được phép `GET` khi hồ sơ khám đồng thời đạt hai điều kiện: `COMPLETED` và đã được công bố (`releasedAt != null`). Nếu hồ sơ chưa hoàn tất hoặc chưa công bố, trả 404 `NOT_FOUND` (ngăn rò rỉ thông tin trước khi bác sĩ phát hành). Bệnh nhân luôn nhận `editable: false`.
+  - `DOCTOR (assigned)`: Được phép GET hồ sơ được phân công; chỉ PUT khi ca khám đang diễn ra (`IN_PROGRESS`). Khi ca khám đang diễn ra, cờ `editable: true`. Khi hồ sơ đã hoàn tất (`COMPLETED`), `editable: false` và không được phép `PUT` nữa (trả 409 `INVALID_STATE_TRANSITION`).
+  - `PATIENT (self)`: Chỉ được phép `GET` khi hồ sơ khám đồng thời đạt hai điều kiện: `COMPLETED` và đã được công bố (`releasedAt != null`). Nếu hồ sơ chưa hoàn tất hoặc chưa công bố, trả 404 `RESOURCE_NOT_FOUND` (ngăn rò rỉ thông tin trước khi bác sĩ phát hành). Bệnh nhân luôn nhận `editable: false`.
   - `ADMIN` & `RECEPTIONIST`: Bị từ chối truy cập (403 `ACCESS_DENIED`).
-  - Bác sĩ khác hoặc bệnh nhân khác: Trả 404 `NOT_FOUND` (ngăn rò rỉ ID và sự tồn tại của hồ sơ).
+  - Bác sĩ khác hoặc bệnh nhân khác: Trả 404 `RESOURCE_NOT_FOUND` (ngăn rò rỉ ID và sự tồn tại của hồ sơ).
 - **Concurrency & Khóa bi quan/lạc quan (Optimistic Locking):**
   - Request `PUT` bắt buộc mang `expectedVersion` tương ứng với version hiện tại của `MedicalRecord`. Nếu version không khớp, trả 409 `VERSION_CONFLICT`.
   - Khi lưu đơn thuốc thành công, version của `MedicalRecord` được tự động tăng lên 1 (touch entity version).
@@ -1498,19 +1563,15 @@ D07 có `SLOT_ALREADY_BOOKED`, `IDEMPOTENCY_CONFLICT`, `SCHEDULE_HAS_APPOINTMENT
 
 ## 5. Phân quyền và trạng thái bảo mật
 
-| Vai trò | Quyền dự kiến | Giới hạn dữ liệu |
-| --- | --- | --- |
-| ADMIN | Quản trị tài khoản, danh mục, lịch, dashboard, báo cáo, audit | Không mặc nhiên sửa hồ sơ chuyên môn hoặc đơn thuốc |
-| DOCTOR | Xem lịch được phân công, khám, đơn thuốc mô phỏng | Hồ sơ do mình khám; lịch sử cần thiết của bệnh nhân được phân công theo policy đã duyệt |
-| RECEPTIONIST | Hồ sơ hành chính bệnh nhân, lịch, xác nhận, check-in | Chỉ metadata vận hành của hồ sơ khám; không sửa chẩn đoán/đơn thuốc |
-| PATIENT | Hồ sơ cá nhân, đặt/đổi/hủy lịch và lịch sử của mình | Kiểm tra ownership ở BE; không tin patientId từ client |
+| Vai trò      | Quyền hiện hành                                                           | Giới hạn dữ liệu                                                    |
+| ------------ | ------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| ADMIN        | Danh mục, lịch, dashboard, báo cáo, audit; chưa có API quản trị tài khoản | Không mặc nhiên sửa hồ sơ chuyên môn hoặc đơn thuốc                 |
+| DOCTOR       | Xem lịch được phân công, khám, đơn thuốc mô phỏng                         | Chỉ hồ sơ/lượt khám chính mình được phân công                       |
+| RECEPTIONIST | Hồ sơ hành chính bệnh nhân, lịch, xác nhận, check-in                      | Chỉ metadata vận hành của hồ sơ khám; không sửa chẩn đoán/đơn thuốc |
+| PATIENT      | Hồ sơ cá nhân, đặt/đổi/hủy lịch và lịch sử của mình                       | Kiểm tra ownership ở BE; không tin patientId từ client              |
 
-**IMPLEMENTED đến D11:** GET health và POST register/login public; GET auth/me, GET/PATCH me/profile,
-GET/POST patients, GET/PATCH patients/{id}, GET me/patient-profile, GET eligible-users,
-GET/POST/PATCH doctors và specialties, POST/GET/PATCH doctor-schedules, GET schedule-slots
-(đã loại bỏ slot bị chiếm), POST/GET/GET-{id} appointments theo đúng RBAC, ownership,
-double booking prevention (pessimistic lock + DB unique constraint), idempotency và scope bảo mật đã duyệt.
-Các thao tác đổi/hủy, tiếp nhận, hồ sơ khám, lịch sử và công bố có quyền riêng ở mục 3.6–3.9.
+**IMPLEMENTED FR-01–FR-14:** health và POST register/login/google public; các API khác
+cần JWT ACTIVE và RBAC/ownership theo mục 3.1–3.12 và inventory mục 6.
 Mọi API khác denyAll, kể cả ADMIN. HTTP Basic/form login/session cookie không dùng;
 không có tài khoản mặc định. Session policy stateless, request cache tắt.
 CSRF tắt vì credential chỉ được gửi chủ động qua Authorization header, không dùng cookie xác thực.
@@ -1521,12 +1582,12 @@ Security headers mặc định của Spring Security được giữ (HSTS chỉ 
 JWT được xử lý bởi OAuth2 Resource Server trong SecurityFilterChain, không có filter xác thực nằm ngoài chain.
 Authority map nhất quán ROLE_ADMIN/ROLE_DOCTOR/ROLE_RECEPTIONIST/ROLE_PATIENT từ role DB hiện tại.
 CORS_ALLOWED_ORIGINS là danh sách origin chính xác, phân cách dấu phẩy; mặc định rỗng.
-Không cho wildcard/null/pattern/path; chỉ HTTP(S), methods GET/POST/PATCH/OPTIONS,
+Không cho wildcard/null/pattern/path; chỉ HTTP(S), methods GET/POST/PUT/PATCH/OPTIONS,
 headers Authorization/Content-Type, exposed Location, allowCredentials=false.
 Origin FE thực tế cần cấu hình ở môi trường; không có origin localhost mặc định ở main.
 
-**PROPOSED:** quyền chi tiết API nghiệp vụ chuyển trạng thái khám, ownership/phân công chẩn đoán, refresh/revoke và quản lý tài khoản nhân viên.
-Role không thay thế kiểm tra dữ liệu ở service/query khi các API đó được triển khai.
+**PLANNED:** refresh/revoke, đổi mật khẩu, quản lý tài khoản nhân viên.
+Role không thay kiểm tra ownership/phân công đã có trong service/query.
 
 ## 6. Danh mục endpoint
 
@@ -1534,59 +1595,60 @@ Tất cả path dưới đây có tiền tố `/api/v1`. `self` = bản thân;
 `assigned` = bác sĩ được phân công; quyền chi tiết phải áp dụng theo bảng trên.
 Các dòng có nhiều method mô tả các API riêng cùng trạng thái triển khai.
 
-| FR | Method | Path | Quyền dự kiến | Trạng thái |
-| --- | --- | --- | --- | --- |
-| Nền tảng | GET | `/health` | Public | **IMPLEMENTED** |
-| FR-01 | POST | `/auth/register` | Public, chỉ PATIENT | **IMPLEMENTED D02** |
-| FR-01 | POST | `/auth/login` | Public | **IMPLEMENTED D02** |
-| FR-01 | POST | `/auth/logout` | Chưa có endpoint; D02 logout ở client | PROPOSED sau D02 |
-| FR-01 | GET | `/auth/me` | JWT hợp lệ, ACTIVE, self | **IMPLEMENTED D02** |
-| FR-01 | PATCH | `/me/password` | Đã xác thực, self | PROPOSED |
-| FR-01 | GET, POST | `/users` | ADMIN; POST tạo tài khoản nhân viên | PROPOSED |
-| FR-01 | PATCH | `/users/{id}/status`, `/users/{id}/role` | ADMIN | PROPOSED |
-| FR-02 | GET, PATCH | `/me/profile` | Đã xác thực, self | **IMPLEMENTED D04** (`fullName`, `phone`, `address`) |
-| FR-03 | GET | `/doctors`, `/doctors/{id}` | Bốn role theo scope mục 3.2; DOCTOR self, PATIENT active | **IMPLEMENTED D03** |
-| FR-03 | GET | `/doctors/eligible-users` | Chỉ ADMIN; ACTIVE/DOCTOR/unlinked cố định | **IMPLEMENTED D03** |
-| FR-03 | POST | `/doctors` | ADMIN | **IMPLEMENTED D03** |
-| FR-03 | PATCH | `/doctors/{id}` | ADMIN | **IMPLEMENTED D03** |
-| FR-04 | GET | `/specialties`, `/specialties/{id}` | Bốn role theo scope mục 3.2 | **IMPLEMENTED D03** |
-| FR-04 | POST | `/specialties` | ADMIN | **IMPLEMENTED D03** |
-| FR-04 | PATCH | `/specialties/{id}` | ADMIN | **IMPLEMENTED D03** |
-| FR-05 | GET, POST | `/patients` | ADMIN/RECEPTIONIST cho dữ liệu hành chính | **IMPLEMENTED D04** |
-| FR-05 | GET | `/patients/{id}` | ADMIN/RECEPTIONIST hành chính; PATIENT self linked | **IMPLEMENTED D04** |
-| FR-05 | PATCH | `/patients/{id}` | ADMIN/RECEPTIONIST hành chính | **IMPLEMENTED D04** |
-| FR-05 | GET | `/me/patient-profile` | PATIENT self | **IMPLEMENTED D04** |
-| FR-06 | POST | `/doctor-schedules` | ADMIN/RECEPTIONIST | **IMPLEMENTED D06** |
-| FR-06 | GET | `/doctor-schedules`, `/doctor-schedules/{id}` | ADMIN/RECEPTIONIST; DOCTOR self | **IMPLEMENTED D06** |
-| FR-06 | PATCH | `/doctor-schedules/{id}` | ADMIN/RECEPTIONIST | **IMPLEMENTED D06** |
-| FR-06 | GET | `/doctors/{id}/schedule-slots` | Cả bốn role; sinh slot khả dụng | **IMPLEMENTED D06** |
-| FR-07 | GET | `/appointments`, `/appointments/{id}` | ADMIN/RECEPTIONIST; DOCTOR self; PATIENT self linked | **IMPLEMENTED D07** |
-| FR-07 | POST | `/appointments` | PATIENT self / RECEPTIONIST thay tại quầy (idempotent qua requestKey) | **IMPLEMENTED D07** |
-| FR-07 | PATCH | `/appointments/{id}/slot` | PATIENT self / RECEPTIONIST | **IMPLEMENTED D08** |
-| FR-07 | POST | `/appointments/{id}/cancellation` | PATIENT self / RECEPTIONIST | **IMPLEMENTED D08** |
-| FR-08 | POST | `/appointments/{id}/confirmation` | RECEPTIONIST | **IMPLEMENTED D09** |
-| FR-08 | POST | `/appointments/{id}/check-in` | RECEPTIONIST | **IMPLEMENTED D09** |
-| FR-08 | POST | `/appointments/{id}/no-show` | RECEPTIONIST | **IMPLEMENTED D09** |
-| FR-09 | POST | `/medical-records` | DOCTOR assigned, lịch đã check-in | **IMPLEMENTED D10** |
-| FR-09 | GET | `/medical-records/{id}` | DOCTOR assigned; PATIENT self bản hoàn tất và công bố; ADMIN/RECEPTIONIST metadata | **IMPLEMENTED D10, policy D11** |
-| FR-09 | GET | `/medical-records/by-appointment/{id}` | Cùng quyền GET hồ sơ, id là appointmentId | **IMPLEMENTED D10** |
-| FR-09 | PATCH | `/medical-records/{id}` | DOCTOR assigned, bản nháp | **IMPLEMENTED D10** |
-| FR-09 | POST | `/medical-records/{id}/completion` | DOCTOR assigned | **IMPLEMENTED D10** |
-| FR-09 | POST | `/medical-records/{id}/release` | DOCTOR assigned, bản hoàn tất, expectedVersion | **IMPLEMENTED D11** |
-| FR-10 | GET | `/patients/{id}/medical-history` | PATIENT self đã công bố / DOCTOR assigned; ADMIN/RECEPTIONIST metadata | **IMPLEMENTED D11** |
-| FR-11 | GET | `/medical-records/{id}/prescription` | DOCTOR assigned / PATIENT self bản hoàn tất và công bố | **IMPLEMENTED D12** |
-| FR-11 | PUT | `/medical-records/{id}/prescription` | DOCTOR assigned, thay toàn bộ đơn nháp mô phỏng, expectedVersion | **IMPLEMENTED D12** |
-| FR-12 | GET | `/dashboard/summary` | ADMIN/RECEPTIONIST toàn phòng khám; DOCTOR self; PATIENT 403 | IMPLEMENTED D13 H2/MySQL V12 |
-| FR-13 | GET | `/notifications` | Đã xác thực, chỉ người nhận | IMPLEMENTED D13 H2/MySQL V12 |
-| FR-13 | PATCH | `/notifications/{id}/read` | Người nhận | IMPLEMENTED D13 H2/MySQL V12 |
-| FR-14 | GET | `/reports/visits` | ADMIN/RECEPTIONIST toàn phòng khám; DOCTOR self; PATIENT 403 | **IMPLEMENTED D14 H2/MySQL V13** |
-| FR-14 | GET | `/audit-logs` | ADMIN only | **IMPLEMENTED D14 H2/MySQL V13** |
+| FR       | Method     | Path                                          | Quyền / scope                                                                      | Trạng thái                                           |
+| -------- | ---------- | --------------------------------------------- | ---------------------------------------------------------------------------------- | ---------------------------------------------------- |
+| Nền tảng | GET        | `/health`                                     | Public                                                                             | **IMPLEMENTED**                                      |
+| FR-01    | POST       | `/auth/register`                              | Public, chỉ PATIENT                                                                | **IMPLEMENTED D02**                                  |
+| FR-01    | POST       | `/auth/login`                                 | Public                                                                             | **IMPLEMENTED D02**                                  |
+| FR-01    | POST       | `/auth/google`                                | Public, chỉ ACTIVE PATIENT                                                         | **IMPLEMENTED FIX-02**                               |
+| FR-01    | POST       | `/auth/logout`                                | Chưa có endpoint; D02 logout ở client                                              | PROPOSED sau D02                                     |
+| FR-01    | GET        | `/auth/me`                                    | JWT hợp lệ, ACTIVE, self                                                           | **IMPLEMENTED D02**                                  |
+| FR-01    | PATCH      | `/me/password`                                | Đã xác thực, self                                                                  | PROPOSED                                             |
+| FR-01    | GET, POST  | `/users`                                      | ADMIN; POST tạo tài khoản nhân viên                                                | PROPOSED                                             |
+| FR-01    | PATCH      | `/users/{id}/status`, `/users/{id}/role`      | ADMIN                                                                              | PROPOSED                                             |
+| FR-02    | GET, PATCH | `/me/profile`                                 | Đã xác thực, self                                                                  | **IMPLEMENTED D04** (`fullName`, `phone`, `address`) |
+| FR-03    | GET        | `/doctors`, `/doctors/{id}`                   | Bốn role theo scope mục 3.2; DOCTOR self, PATIENT active                           | **IMPLEMENTED D03**                                  |
+| FR-03    | GET        | `/doctors/eligible-users`                     | Chỉ ADMIN; ACTIVE/DOCTOR/unlinked cố định                                          | **IMPLEMENTED D03**                                  |
+| FR-03    | POST       | `/doctors`                                    | ADMIN                                                                              | **IMPLEMENTED D03**                                  |
+| FR-03    | PATCH      | `/doctors/{id}`                               | ADMIN                                                                              | **IMPLEMENTED D03**                                  |
+| FR-04    | GET        | `/specialties`, `/specialties/{id}`           | Bốn role theo scope mục 3.2                                                        | **IMPLEMENTED D03**                                  |
+| FR-04    | POST       | `/specialties`                                | ADMIN                                                                              | **IMPLEMENTED D03**                                  |
+| FR-04    | PATCH      | `/specialties/{id}`                           | ADMIN                                                                              | **IMPLEMENTED D03**                                  |
+| FR-05    | GET, POST  | `/patients`                                   | ADMIN/RECEPTIONIST cho dữ liệu hành chính                                          | **IMPLEMENTED D04**                                  |
+| FR-05    | GET        | `/patients/{id}`                              | ADMIN/RECEPTIONIST hành chính; PATIENT self linked                                 | **IMPLEMENTED D04**                                  |
+| FR-05    | PATCH      | `/patients/{id}`                              | ADMIN/RECEPTIONIST hành chính                                                      | **IMPLEMENTED D04**                                  |
+| FR-05    | GET        | `/me/patient-profile`                         | PATIENT self                                                                       | **IMPLEMENTED D04**                                  |
+| FR-06    | POST       | `/doctor-schedules`                           | ADMIN/RECEPTIONIST                                                                 | **IMPLEMENTED D06**                                  |
+| FR-06    | GET        | `/doctor-schedules`, `/doctor-schedules/{id}` | ADMIN/RECEPTIONIST; DOCTOR self                                                    | **IMPLEMENTED D06**                                  |
+| FR-06    | PATCH      | `/doctor-schedules/{id}`                      | ADMIN/RECEPTIONIST                                                                 | **IMPLEMENTED D06**                                  |
+| FR-06    | GET        | `/doctors/{id}/schedule-slots`                | Cả bốn role; sinh slot khả dụng                                                    | **IMPLEMENTED D06**                                  |
+| FR-07    | GET        | `/appointments`, `/appointments/{id}`         | ADMIN/RECEPTIONIST; DOCTOR self; PATIENT self linked                               | **IMPLEMENTED D07**                                  |
+| FR-07    | POST       | `/appointments`                               | PATIENT self / RECEPTIONIST thay tại quầy (idempotent qua requestKey)              | **IMPLEMENTED D07**                                  |
+| FR-07    | PATCH      | `/appointments/{id}/slot`                     | PATIENT self / RECEPTIONIST                                                        | **IMPLEMENTED D08**                                  |
+| FR-07    | POST       | `/appointments/{id}/cancellation`             | PATIENT self / RECEPTIONIST                                                        | **IMPLEMENTED D08**                                  |
+| FR-08    | POST       | `/appointments/{id}/confirmation`             | RECEPTIONIST                                                                       | **IMPLEMENTED D09**                                  |
+| FR-08    | POST       | `/appointments/{id}/check-in`                 | RECEPTIONIST                                                                       | **IMPLEMENTED D09**                                  |
+| FR-08    | POST       | `/appointments/{id}/no-show`                  | RECEPTIONIST                                                                       | **IMPLEMENTED D09**                                  |
+| FR-09    | POST       | `/medical-records`                            | DOCTOR assigned, lịch đã check-in                                                  | **IMPLEMENTED D10**                                  |
+| FR-09    | GET        | `/medical-records/{id}`                       | DOCTOR assigned; PATIENT self bản hoàn tất và công bố; ADMIN/RECEPTIONIST metadata | **IMPLEMENTED D10, policy D11**                      |
+| FR-09    | GET        | `/medical-records/by-appointment/{id}`        | Cùng quyền GET hồ sơ, id là appointmentId                                          | **IMPLEMENTED D10**                                  |
+| FR-09    | PATCH      | `/medical-records/{id}`                       | DOCTOR assigned, bản nháp                                                          | **IMPLEMENTED D10**                                  |
+| FR-09    | POST       | `/medical-records/{id}/completion`            | DOCTOR assigned                                                                    | **IMPLEMENTED D10**                                  |
+| FR-09    | POST       | `/medical-records/{id}/release`               | DOCTOR assigned, bản hoàn tất, expectedVersion                                     | **IMPLEMENTED D11**                                  |
+| FR-10    | GET        | `/patients/{id}/medical-history`              | PATIENT self đã công bố / DOCTOR assigned; ADMIN/RECEPTIONIST metadata             | **IMPLEMENTED D11**                                  |
+| FR-11    | GET        | `/medical-records/{id}/prescription`          | DOCTOR assigned / PATIENT self bản hoàn tất và công bố                             | **IMPLEMENTED D12**                                  |
+| FR-11    | PUT        | `/medical-records/{id}/prescription`          | DOCTOR assigned, thay toàn bộ đơn nháp mô phỏng, expectedVersion                   | **IMPLEMENTED D12**                                  |
+| FR-12    | GET        | `/dashboard/summary`                          | ADMIN/RECEPTIONIST toàn phòng khám; DOCTOR self; PATIENT 403                       | IMPLEMENTED D13 H2/MySQL V12                         |
+| FR-13    | GET        | `/notifications`                              | Đã xác thực, chỉ người nhận                                                        | IMPLEMENTED D13 H2/MySQL V12                         |
+| FR-13    | PATCH      | `/notifications/{id}/read`                    | Người nhận                                                                         | IMPLEMENTED D13 H2/MySQL V12                         |
+| FR-14    | GET        | `/reports/visits`                             | ADMIN/RECEPTIONIST toàn phòng khám; DOCTOR self; PATIENT 403                       | **IMPLEMENTED D14 H2/MySQL V13**                     |
+| FR-14    | GET        | `/audit-logs`                                 | ADMIN only                                                                         | **IMPLEMENTED D14 H2/MySQL V13**                     |
 
 Không có endpoint QR thanh toán hoặc doanh thu. **FR-15 ngoài D01–D15.**
 
-## 7. Luồng lịch hẹn và ví dụ đề xuất
+## 7. Luồng lịch hẹn hiện hành
 
-Trạng thái lịch dự kiến:
+Trạng thái lịch đã triển khai:
 
 ```text
 PENDING -> CONFIRMED -> CHECKED_IN -> IN_PROGRESS -> COMPLETED
@@ -1600,7 +1662,7 @@ CONFIRMED -> NO_SHOW
 - CANCELLED, COMPLETED, NO_SHOW là trạng thái kết thúc; không cho chuyển lùi tùy ý.
 - Check-in lại lịch đã CHECKED_IN trả kết quả hiện có, không tạo lượt khám mới.
 - Đặt trùng slot hoặc đổi trạng thái trái phép trả 409; DB phải có constraint/khóa phù hợp.
-  Đổi slot phải atomic. Mốc thời gian được hủy/check-in/no-show cần phòng khám xác nhận.
+  Đổi slot phải atomic. Đổi/hủy và confirm trước start; check-in cùng ngày Việt Nam, trước end; no-show sau end (mục 3.6–3.7).
 
 Ví dụ POST `/appointments` **IMPLEMENTED D07**, PATIENT dùng danh tính từ principal:
 
@@ -1616,28 +1678,31 @@ Ví dụ POST `/appointments` **IMPLEMENTED D07**, PATIENT dùng danh tính từ
 RECEPTIONIST đặt thay cần thêm `patientId` được BE kiểm tra quyền. Các trường id, trạng thái (`PENDING`),
 bác sĩ, thời điểm kết thúc (tự động tính theo `slotMinutes`) và createdBy do BE quản lý; không nhận các giá trị này từ client.
 
-## 8. Điểm cần đồng bộ
+## 8. Evidence và giới hạn bàn giao
 
-- **FE:** health/register/login/me, tám API catalog, eligible-users, bảy API Profile/Patients, năm API Doctor Schedules/Slots và ba API Appointments đã có code;
-  dùng Bearer header, expiresIn tính bằng giây, id chuỗi, data/Problem Details và logout client-only.
-  DTO/query params/response/errors D03/D04/D06/D07 chính thức ở mục 3.2–3.5; chú ý khác biệt PATCH profile/patient/schedule và POST appointments.
-  Không dùng các API PROPOSED như API đã có.
-- **FE + BE:** cấu hình origin chính xác; không gửi credentials cookie; refresh/revoke chưa có;
-  UI ẩn nút theo role không thay thế quyền phía BE.
-- **DB + BE:** MySQL version, database rỗng/riêng để kiểm thử, tài khoản qua secret của môi trường,
-  quyền Flyway, ERD, loại id, index, timezone, charset/collation và concurrency cho slot.
-- **DB:** V1–V5 của QA đã tích hợp trên origin/dev; `V6__create_appointments.sql` đã được chuẩn bị tại Backend tương thích schema đã thống nhất với QA.
-  User/Doctor/Specialty/Patient/DoctorSchedule/Appointment map theo DATABASE_DESIGN; MySQL suite dùng DB cô lập, không dùng fixture H2 thay schema.
-  Hibernate chỉ validate, không tự tạo/cập nhật schema. Xem [hướng dẫn backend](../backend/README.md).
-- **Phạm vi:** ma trận quyền xem dữ liệu lâm sàng, slot duration, thời hạn đổi/hủy, audit retention
-  và chính sách điều chỉnh hồ sơ hoàn tất còn cần chốt.
+Source baseline FIX-07A: `71b31d9b71bd3242a9aa7a09cdefd369ac6baa79`, FIX-01–FIX-06 qua PR #59–#64.
+FIX-05 là Trusted Proxy/Nginx/Rate Limiting/Bucket Capacity; FIX-06 là MySQL/Playwright CI.
+Theo báo cáo Final Integration được bàn giao, không chạy lại trong task documentation:
+local Unit/H2 434, MySQL 269, Vitest 364, default Playwright 10, Google mock Playwright 20,
+Python harness 5: **1.102 lượt PASS**. Count theo lần chạy, không bất biến.
+GitHub-hosted CI được báo cáo 5/5 jobs SUCCESS; **remote Unit/H2 count chưa xuất ra log**,
+không thay bằng count local. Manual browser MG01–MG13 được báo cáo PASS với giới hạn MG12;
+isolated Docker Nginx/Spring/MySQL 4-tier E2E được báo cáo PASS. Không suy ra production PASS.
+
+PENDING PRODUCTION VERIFICATION / bàn giao FIX-08 hoặc release gate: production bind/firewall;
+Google OAuth thật qua Nginx; direct browser storage inspection MG12; historical LOCAL auto-link inventory.
+Limiter theo instance, capacity fail-closed và local-process trust boundary là giới hạn thiết kế.
+Refresh/revoke, correction hồ sơ hoàn tất, retention/export cần task/phê duyệt riêng.
+FR-15 QR Payment PLANNED; FR-16–FR-26 chưa phê duyệt/triển khai.
+
+Schema và inventory V1–V14: [DATABASE_DESIGN](database/DATABASE_DESIGN.md).
+Lệnh QA/cleanup/CI: [database README](../database/README.md), [backend README](../backend/README.md).
+Không sửa migration đã áp dụng.
 
 ## Tài liệu nền tảng
 
-Đã đối chiếu ERD QA trong [SCHEMA_REVIEW_D01](SCHEMA_REVIEW_D01.md). Trạng thái
-PENDING/CONFIRMED so với BOOKED, slotId so với khoảng lịch, release hồ sơ và quyền
-đọc lịch sử khác bác sĩ còn cần thống nhất. Các đề xuất nghiệp vụ trong contract này
-chưa được coi là schema/API đã duyệt; không tạo migration để tự giải quyết các khác biệt.
+[SCHEMA_REVIEW_D01](SCHEMA_REVIEW_D01.md) là evidence lịch sử; BOOKED/slotId/release
+trong bản đề xuất được thay bằng contract và migrations hiện hành ở trên.
 
 - [Spring Boot 4.1 — system requirements](https://docs.spring.io/spring-boot/4.1/system-requirements.html)
 - [Spring Boot — data initialization / Flyway](https://docs.spring.io/spring-boot/how-to/data-initialization.html)
