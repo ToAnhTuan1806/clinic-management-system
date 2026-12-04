@@ -85,10 +85,10 @@ Phân tuyến được điều phối thống nhất bởi `src/app.tsx` và `sr
 Cross-review `src/app.tsx` và `src/lib/navigation.ts`: cả 14 navigation routes trên đều
 map tới page cụ thể; không route hiện hành nào rơi vào `ModulePlaceholder`. Component này
 chỉ là fallback, không phải bằng chứng một màn hình mới đã triển khai đầy đủ.
-Trạng thái FIX-07C/D hiện tại: **FR-03 (FIX-07C)** đã có bảo vệ ở Backend (`409 DOCTOR_HAS_ACTIVE_APPOINTMENTS`),
-còn phần **Frontend FIX-07C đang `PENDING INTEGRATION`** (chờ merge bổ sung); **FR-05 (FIX-07D)** đã triển khai
-và xác minh đầy đủ Backend + Frontend (hộp thoại xác nhận cảnh báo trùng bệnh nhân `409 POSSIBLE_DUPLICATE_PATIENT`,
-replay payload với `acknowledgeDuplicate=true`, không tiết lộ PII, vô hiệu hóa khi đổi draft/hồ sơ/session).
+Hai known gaps trước đây đã được đóng đầy đủ (Backend & Frontend PASS): **FR-03 (FIX-07C)** bảo vệ vô hiệu hóa bác sĩ
+(`409 DOCTOR_HAS_ACTIVE_APPOINTMENTS`, Frontend giữ trạng thái đang hoạt động và cho phép thử lại — DC16); **FR-05 (FIX-07D)**
+cảnh báo advisory trùng bệnh nhân (`409 POSSIBLE_DUPLICATE_PATIENT`, hộp thoại xác nhận replay payload với `acknowledgeDuplicate=true`,
+không tiết lộ PII, vô hiệu hóa khi đổi draft/hồ sơ/session — PD17–PD23).
 Xem chi tiết phạm vi và evidence policy tại [root README](../README.md#12-phạm-vi-đã-triển-khai-baseline-hiện-tại).
 
 ## 3. Thiết kế phiên xác thực (Auth Session Design)

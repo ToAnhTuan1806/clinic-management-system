@@ -1,9 +1,9 @@
 # ClinicOS Backend — FIX-07C/D Integration
 
-Source baseline tích hợp **FIX-01–FIX-06, FIX-07C (Backend), FIX-07D (Backend & Frontend)**: FR-01–FR-14 có implementation theo source
+Source baseline tích hợp **FIX-01–FIX-06, FIX-07C & FIX-07D (Backend & Frontend)**: FR-01–FR-14 có implementation theo source
 (không tự suy diễn mọi acceptance criterion ngoài phạm vi kiểm thử đã hoàn tất);
 production **PENDING PRODUCTION VERIFICATION**.
-**FR-03 (FIX-07C Backend PASS; Frontend `PENDING INTEGRATION`):** chặn vô hiệu hóa bác sĩ (`409 DOCTOR_HAS_ACTIVE_APPOINTMENTS`) khi còn lịch
+**FR-03 (FIX-07C Backend & Frontend PASS):** chặn vô hiệu hóa bác sĩ (`409 DOCTOR_HAS_ACTIVE_APPOINTMENTS`) khi còn lịch
 `CHECKED_IN`/`IN_PROGRESS` hoặc `PENDING`/`CONFIRMED` có `endAt > now`, kèm đồng bộ lock order
 (`specialty → user → doctor` trong `DoctorService.patch`, tương thích `patient → user → doctor` trong `AppointmentService`, `READ_COMMITTED`);
 **FR-05 (FIX-07D Backend & Frontend PASS):** cảnh báo advisory trùng bệnh nhân (`409 POSSIBLE_DUPLICATE_PATIENT`, optional `acknowledgeDuplicate=true`,
@@ -111,9 +111,9 @@ Trusted Proxy/Nginx/Rate Limiting/Bucket Capacity thuộc FIX-05; MySQL/Playwrig
 
 ## Evidence và handoff
 
-Kết quả tích hợp **FIX-07C (Backend) + FIX-07D (Backend & Frontend)** thực thi thực tế (MySQL **8.4.13** cô lập): local Unit/H2 **464**,
-MySQL **318**, Backend build **PASS**, Vitest **367**, default Playwright **11**, Google mock **20**
-(0 fail, 0 skipped; counts theo lần chạy, không cố định). **FIX-07C Frontend đang `PENDING INTEGRATION`** (PR #67 mới merge 8 file Backend).
+Kết quả tích hợp **FIX-07C + FIX-07D (Backend & Frontend)** thực thi thực tế (MySQL **8.4.13** cô lập, Backend/migrations không đổi từ `0a2f01f`): local Unit/H2 **464**,
+MySQL **318**, Backend build **PASS**, Vitest **369**, default Playwright **12**, Google mock **20**
+(0 fail, 0 skipped; counts theo lần chạy, không cố định).
 Remote CI (`ClinicOS — Continuous Integration`) xác minh sau khi push; không thay remote count bằng local count.
 Manual MG01–MG13 báo cáo PASS có giới hạn MG12; isolated Docker 4-tier E2E báo cáo PASS, không chứng nhận production.
 

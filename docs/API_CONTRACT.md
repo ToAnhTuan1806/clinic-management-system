@@ -1,11 +1,11 @@
 # API Contract — ClinicOS (FR-01–FR-14, FIX-01–FIX-07D)
 
-Đồng bộ FIX-07C/D theo source tích hợp (`0a2f01f644470605ae21350266643a21d7bd8d6f`).
+Đồng bộ FIX-07C/D theo source tích hợp (`a5aceac2d878de5ba22539144232136434eaa3a8`).
 `IMPLEMENTED` là có source; `VERIFIED` phải gắn với lần kiểm thử và môi trường cụ thể;
 `PROPOSED`/`PLANNED` chưa sử dụng được. Production vẫn **PENDING PRODUCTION VERIFICATION**.
 Phạm vi chức năng: [FR-01–FR-14](requirements/FEATURE_SCOPE.md).
 IMPLEMENTED không tự suy diễn mọi acceptance criterion ngoài phạm vi kiểm thử đã hoàn tất.
-Trạng thái FIX-07C/D hiện tại: **FR-03 (FIX-07C Backend PASS; Frontend `PENDING INTEGRATION`)** kiểm tra lịch hẹn cần xử lý khi vô hiệu hóa bác sĩ (`409 DOCTOR_HAS_ACTIVE_APPOINTMENTS`), và **FR-05 (FIX-07D Backend & Frontend PASS)** cảnh báo advisory trùng bệnh nhân (`409 POSSIBLE_DUPLICATE_PATIENT`, optional `acknowledgeDuplicate`).
+Hai known gaps trước đây đã được đóng: **FR-03 (FIX-07C Backend & Frontend PASS)** kiểm tra lịch hẹn cần xử lý khi vô hiệu hóa bác sĩ (`409 DOCTOR_HAS_ACTIVE_APPOINTMENTS`, DC16), và **FR-05 (FIX-07D Backend & Frontend PASS)** cảnh báo advisory trùng bệnh nhân (`409 POSSIBLE_DUPLICATE_PATIENT`, optional `acknowledgeDuplicate`, PD17–PD23).
 
 ## 1. Quy ước chung
 
@@ -1684,10 +1684,10 @@ bác sĩ, thời điểm kết thúc (tự động tính theo `slotMinutes`) và
 
 ## 8. Evidence và giới hạn bàn giao
 
-Source baseline tích hợp **FIX-07C (Backend) + FIX-07D (Backend & Frontend)** (`0a2f01f644470605ae21350266643a21d7bd8d6f`, gồm FIX-01–FIX-06 qua PR #59–#64, FIX-07A/B qua PR #65–#66, FIX-07C Backend qua PR #67 và FIX-07D). **FIX-07C Frontend hiện ở trạng thái `PENDING INTEGRATION`** (chờ merge bổ sung 4 file Frontend).
+Source baseline tích hợp **FIX-07C + FIX-07D (Backend & Frontend)** (`a5aceac2d878de5ba22539144232136434eaa3a8`, gồm FIX-01–FIX-06 qua PR #59–#64, FIX-07A/B qua PR #65–#66, FIX-07C Backend & Frontend qua PR #67–#68 và FIX-07D).
 FIX-05 = Trusted Proxy/Nginx/Rate Limiting/Bucket Capacity; FIX-06 = MySQL/Playwright CI; FIX-07C = Doctor Deactivation Protection; FIX-07D = Patient Duplicate Warning.
-Kết quả tích hợp thực thi thực tế trên MySQL **8.4.13** cô lập:
-local Unit/H2 **464**, MySQL **318** (gồm `MySqlAppointmentConcurrencyTest` 13, `MySqlDoctorDeactivationTest` 44, `MySqlPatientIntegrationTest` 63), Backend build **PASS**, Vitest **367**, default Playwright **11**, Google mock Playwright **20**, Frontend lint/format/build **PASS** (0 fail, 0 skipped; counts theo lần chạy, không bất biến).
+Kết quả tích hợp thực thi thực tế (MySQL **8.4.13** cô lập, Backend/migrations không đổi từ `0a2f01f`):
+local Unit/H2 **464**, MySQL **318** (gồm `MySqlAppointmentConcurrencyTest` 13, `MySqlDoctorDeactivationTest` 44, `MySqlPatientIntegrationTest` 63), Backend build **PASS**, Vitest **369**, default Playwright **12** (gồm `doctor-deactivation.mock.spec.ts` DC16 và `patients.mock.spec.ts` PD17–PD23), Google mock Playwright **20**, Frontend lint/format/build **PASS** (0 fail, 0 skipped; counts theo lần chạy, không bất biến).
 Remote CI (`ClinicOS — Continuous Integration`) xác minh sau khi push; không thay remote count bằng local count. Manual browser MG01–MG13 được báo cáo PASS với giới hạn MG12;
 isolated Docker Nginx/Spring/MySQL 4-tier E2E được báo cáo PASS. Không suy ra production PASS.
 

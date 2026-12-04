@@ -35,8 +35,8 @@ Hệ thống quản lý phòng khám đơn chi nhánh (**ClinicOS**), xây dựn
   - Security Headers & CSP theo từng bề mặt (API và giao diện có policy khác nhau) tại Backend (`SecurityConfig`), Frontend (`vite.config.ts`) và mẫu Nginx VPS (`deploy/nginx/clinicos.conf`).
 - **Automated QA & CI:** Pipeline GitHub Actions 5 job (`.github/workflows/ci.yml`) gồm Backend unit/H2, MySQL 8.4 integration & Flyway `V1`–`V14` fresh/upgrade (`database/qa/validate_s4_01b.py`), Frontend lint/format/Vitest/build/`npm audit`, Playwright Chromium (default mock + Google OAuth mock) và Security Scans (Gitleaks, Trivy).
 
-**Giới hạn phạm vi & FIX-07C/D:** FR-01–FR-14 có implementation theo source (không tự suy diễn mọi acceptance criterion ngoài phạm vi kiểm thử đã hoàn tất). Trạng thái hai hạng mục FIX-07C/D hiện tại:
-- **FR-03 (FIX-07C — Doctor Deactivation Protection):** **Backend đã triển khai và xác minh** — chặn vô hiệu hóa bác sĩ (`409 DOCTOR_HAS_ACTIVE_APPOINTMENTS`) khi còn lịch hẹn `CHECKED_IN`/`IN_PROGRESS` hoặc `PENDING`/`CONFIRMED` có `endAt > now`; đồng bộ lock order (`specialty → user → doctor` tại `DoctorService.patch`, tương thích `patient → user → doctor` tại `AppointmentService`, `READ_COMMITTED`). **Frontend FIX-07C đang `PENDING INTEGRATION`** (PR #67 mới merge 8 file Backend; chưa tuyên bố FIX-07C hoàn tất toàn bộ cho tới khi phần Frontend được merge và tích hợp lại).
+**Giới hạn phạm vi & FIX-07C/D:** FR-01–FR-14 có implementation theo source (không tự suy diễn mọi acceptance criterion ngoài phạm vi kiểm thử đã hoàn tất). Hai known gaps trước đây đã được đóng qua FIX-07C và FIX-07D:
+- **FR-03 (FIX-07C — Doctor Deactivation Protection):** **Backend & Frontend đã triển khai và xác minh (`PASS`, PR #67 & PR #68)** — chặn vô hiệu hóa bác sĩ (`409 DOCTOR_HAS_ACTIVE_APPOINTMENTS`) khi còn lịch hẹn `CHECKED_IN`/`IN_PROGRESS` hoặc `PENDING`/`CONFIRMED` có `endAt > now`; đồng bộ lock order (`specialty → user → doctor` tại `DoctorService.patch`, tương thích `patient → user → doctor` tại `AppointmentService`, `READ_COMMITTED`); Frontend map lỗi `DOCTOR_HAS_ACTIVE_APPOINTMENTS`, giữ nguyên trạng thái đang hoạt động và cho phép thử lại sau khi xử lý lịch hẹn (DC16).
 - **FR-05 (FIX-07D — Advisory Patient Duplicate Warning):** **Backend & Frontend đã triển khai và xác minh** — cảnh báo `409 POSSIBLE_DUPLICATE_PATIENT` (không tiết lộ PII) khi tạo/cập nhật thông tin nhận dạng trùng đồng thời tên (trim/collapse whitespace/Unicode NFC/case-insensitive, giữ dấu tiếng Việt), ngày sinh (`LocalDate`) và SĐT (bỏ khoảng trắng/dấu phân cách, không suy diễn mã quốc gia) với hồ sơ khác (gồm active/inactive); hỗ trợ tùy chọn `acknowledgeDuplicate=true` không bypass hard conflicts/RBAC. Đây là **advisory warning**, không phải race-proof uniqueness protection; đề xuất backlog bổ sung index `(date_of_birth, id)` ở migration tương lai khi dữ liệu lớn.
 
 Đối chiếu `src/app.tsx` và navigation: 14 protected navigation routes hiện đều có page cụ thể;
@@ -352,10 +352,10 @@ Kèm các biến bắt buộc của ứng dụng (cấp qua secret manager hoặ
 
 ### Evidence và các mục còn pending
 
-Kết quả tích hợp **FIX-07C (Backend) + FIX-07D (Backend/Frontend)** thực thi trên `HEAD` tích hợp (MySQL **8.4.13** cô lập):
-local Unit/H2 **464**, MySQL **318**, Backend build **PASS**, Vitest **367**,
-default Playwright **11**, Google mock Playwright **20**, Frontend lint/format/build **PASS**
-(0 fail, 0 skipped; counts theo lần chạy, không cố định). **FIX-07C Frontend hiện ở trạng thái `PENDING INTEGRATION`** (chờ merge bổ sung 4 file Frontend rồi tích hợp cuối).
+Kết quả tích hợp **FIX-07C + FIX-07D (Backend & Frontend)** thực thi trên baseline tích hợp `a5aceac` (MySQL **8.4.13** cô lập, Backend/migrations không đổi từ `0a2f01f`):
+local Unit/H2 **464**, MySQL **318**, Backend build **PASS**, Vitest **369**,
+default Playwright **12** (gồm `doctor-deactivation.mock.spec.ts` DC16 và `patients.mock.spec.ts` PD17–PD23), Google mock Playwright **20**, Frontend lint/format/build **PASS**
+(0 fail, 0 skipped; counts theo lần chạy, không cố định).
 Remote CI (`ClinicOS — Continuous Integration`) cần xác minh sau khi push;
 remote Unit/H2 count không được thay bằng local count. Manual MG01–MG13 báo cáo PASS có giới hạn MG12;
 isolated Docker 4-tier E2E báo cáo PASS, không chứng nhận production.

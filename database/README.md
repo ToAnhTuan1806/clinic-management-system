@@ -202,8 +202,8 @@ python -B -m unittest discover -s database/qa -p test_validate_s4_01b.py -v
 ## 9. CI và evidence policy — FIX-06
 
 FIX-06 là MySQL/Playwright CI; Trusted Proxy/Nginx/Rate Limiting/Bucket Capacity thuộc FIX-05.
-Các quality gates không chứng nhận hoàn tất mọi acceptance criteria. Trạng thái FR-03 (FIX-07C Backend PASS,
-Frontend `PENDING INTEGRATION`) và FR-05 (FIX-07D Backend & Frontend PASS) theo [FEATURE_SCOPE](../docs/requirements/FEATURE_SCOPE.md).
+Các quality gates không chứng nhận hoàn tất mọi acceptance criteria. Trạng thái FR-03 (FIX-07C Backend & Frontend PASS)
+và FR-05 (FIX-07D Backend & Frontend PASS) theo [FEATURE_SCOPE](../docs/requirements/FEATURE_SCOPE.md).
 
 [.github/workflows/ci.yml](../.github/workflows/ci.yml): `ClinicOS — Continuous Integration`, ubuntu-latest;
 push dev/main/feature/**, pull_request target dev/main. Concurrency cancel-in-progress=true.
