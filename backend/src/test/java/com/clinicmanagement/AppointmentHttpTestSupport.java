@@ -30,6 +30,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
+@org.springframework.test.context.TestPropertySource(properties = "clinic.checkout.expiration.enabled=false")
 @ExtendWith(OutputCaptureExtension.class)
 abstract class AppointmentHttpTestSupport extends TestSecurityProperties {
     @LocalServerPort
@@ -48,6 +49,8 @@ abstract class AppointmentHttpTestSupport extends TestSecurityProperties {
     private DoctorScheduleRepository schedules;
     @Autowired
     private AppointmentRepository appointments;
+    @Autowired
+    private MedicalServiceRepository medicalServices;
     @Autowired
     private PasswordEncoder passwords;
     @Autowired
@@ -84,6 +87,7 @@ abstract class AppointmentHttpTestSupport extends TestSecurityProperties {
         jdbc.execute("DELETE FROM medical_records");
         jdbc.execute("DELETE FROM appointments");
         jdbc.execute("DELETE FROM doctor_schedules");
+        medicalServices.deleteAll();
         patients.deleteAll();
         doctors.deleteAll();
         specialties.deleteAll();
@@ -725,7 +729,7 @@ abstract class AppointmentHttpTestSupport extends TestSecurityProperties {
         String path = "/api/v1/dashboard/summary?from=2026-01-02&to=2026-01-02";
         for (Role role : List.of(Role.ADMIN, Role.RECEPTIONIST)) {
             var data = mapper.readTree(send("GET", path, null, token(role)).body()).path("data");
-            assertThat(data.path("totalAppointments").asLong()).isEqualTo(7);
+            assertThat(data.path("totalAppointments").asLong()).isEqualTo(8);
             assertThat(data.path("uniquePatients").asLong()).isEqualTo(2);
             assertThat(data.path("checkedInCount").asLong()).isEqualTo(3);
             assertThat(data.path("completedCount").asLong()).isEqualTo(1);
@@ -740,7 +744,7 @@ abstract class AppointmentHttpTestSupport extends TestSecurityProperties {
             assertThat(data.has("diagnosis")).isFalse();
         }
         var own = mapper.readTree(send("GET", path + "&doctorId=" + secondDoctor.getId(), null, token(Role.DOCTOR)).body()).path("data");
-        assertThat(own.path("totalAppointments").asLong()).isEqualTo(6);
+        assertThat(own.path("totalAppointments").asLong()).isEqualTo(7);
         assertThat(own.path("completedCount").asLong()).isZero();
         assertThat(mapper.readTree(send("GET", path, null, tokenForUser(secondDoctor.getUser())).body())
                 .path("data").path("totalAppointments").asLong()).isEqualTo(1);
@@ -1120,9 +1124,15 @@ abstract class AppointmentHttpTestSupport extends TestSecurityProperties {
 
     private Appointment d13SeedAppointment(Doctor doctor, DoctorSchedule schedule, Patient patient,
                                            Instant start, AppointmentStatus status) {
-        return appointments.saveAndFlush(new Appointment("D13" + UUID.randomUUID().toString().replace("-", "").substring(0, 20).toUpperCase(),
+        var appointment = new Appointment("D13" + UUID.randomUUID().toString().replace("-", "").substring(0, 20).toUpperCase(),
                 patient, doctor, schedule, actors.get(Role.RECEPTIONIST), UUID.randomUUID().toString(),
-                "a".repeat(64), start, start.plusSeconds(1800), status, null));
+                "a".repeat(64), start, start.plusSeconds(1800), status, null);
+        if (status == AppointmentStatus.AWAITING_PAYMENT) {
+            var service = medicalServices.saveAndFlush(new MedicalService("D13_HOLD", "Synthetic service",
+                    specialty, 300000, 50000, 30, true));
+            appointment.initializeCheckout(service, patient.getUser().getId(), start.minusSeconds(3600));
+        }
+        return appointments.saveAndFlush(appointment);
     }
 
     private void d13RejectNotification(NotificationType type, Callable<HttpResponse<String>> mutation) throws Exception {

@@ -32,7 +32,7 @@ public interface DoctorRepository extends JpaRepository<Doctor, Long>, JpaSpecif
     Optional<Links> findLinks(@Param("id") Long id);
 
     @Query("select count(a) > 0 from Appointment a where a.doctor.id = :doctorId and ("
-            + "a.status in (com.clinicmanagement.entity.AppointmentStatus.CHECKED_IN, com.clinicmanagement.entity.AppointmentStatus.IN_PROGRESS) "
+            + "a.status=com.clinicmanagement.entity.AppointmentStatus.AWAITING_PAYMENT or a.status in (com.clinicmanagement.entity.AppointmentStatus.CHECKED_IN, com.clinicmanagement.entity.AppointmentStatus.IN_PROGRESS) "
             + "or (a.status in (com.clinicmanagement.entity.AppointmentStatus.PENDING, com.clinicmanagement.entity.AppointmentStatus.CONFIRMED) "
             + "and a.endAt > :now))")
     boolean hasAppointmentsRequiringAttention(@Param("doctorId") Long doctorId, @Param("now") Instant now);

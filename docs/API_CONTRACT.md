@@ -1695,9 +1695,9 @@ PENDING PRODUCTION VERIFICATION / bàn giao FIX-08 hoặc release gate: producti
 Google OAuth thật qua Nginx; direct browser storage inspection MG12; historical LOCAL auto-link inventory.
 Limiter theo instance, capacity fail-closed và local-process trust boundary là giới hạn thiết kế.
 Refresh/revoke, correction hồ sơ hoàn tất, retention/export cần task/phê duyệt riêng.
-FR-16 Backend catalog được triển khai tại S4-03 (contract bên dưới). FR-15/17/18 đã duyệt thiết kế, chưa triển khai; FR-19–FR-26 chưa được phê duyệt/triển khai.
+FR-16 Backend catalog được triển khai tại S4-03 (contract bên dưới). FR-15/17/18 đã duyệt thiết kế; S4-04-A chỉ bổ sung checkout foundation, chưa triển khai thanh toán/hoàn tiền/billing; FR-19–FR-26 chưa được phê duyệt/triển khai.
 
-Schema và inventory V1–V15: [DATABASE_DESIGN](database/DATABASE_DESIGN.md).
+Schema và inventory V1–V16: [DATABASE_DESIGN](database/DATABASE_DESIGN.md).
 Lệnh QA/cleanup/CI: [database README](../database/README.md), [backend README](../backend/README.md).
 Không sửa migration đã áp dụng.
 
@@ -1765,3 +1765,106 @@ Specialty active→inactive giữ guard SPECIALTY_HAS_ACTIVE_DOCTORS trước, r
 SPECIALTY_HAS_ACTIVE_SERVICES nếu còn active services.
 
 Không có snapshot appointment, checkout, QR/payOS, webhook, refund hoặc billing trong S4-03.
+
+## S4-04-A — Appointment checkout foundation
+
+Chỉ Backend/DB development/QA; không provider, payment order, webhook, thu tiền, refund hoặc
+billing. V16 bổ sung metadata; payment persistence phụ thuộc V17/S4-05 chưa triển khai.
+Không chứng nhận production-ready hoặc full financial acceptance.
+
+### Feature gate và legacy compatibility
+
+`CLINICOS_CHECKOUT_ENABLED=false` mặc định: POST checkout trả **503 CHECKOUT_NOT_AVAILABLE**,
+legacy POST `/api/v1/appointments` hoạt động như cũ. Khi bật, chỉ chấp nhận explicit profiles
+`dev`, `qa`, `test`, `mysql-integration` (mọi active profile phải thuộc allowlist); cấu hình
+không profile/production/unknown fail startup. Booking mới qua legacy trả **409 BOOKING_FLOW_CHANGED**;
+authorized replay legacy vẫn trả resource hiện có. Không fallback checkout sang legacy.
+GET checkout và expiration của hold đã tồn tại tiếp tục hoạt động khi gate tắt.
+
+### POST `/api/v1/appointment-checkouts`
+
+PATIENT đặt linked patient của mình, không được truyền `patientId`; RECEPTIONIST bắt buộc
+`patientId` string ID. ADMIN/DOCTOR không được tạo checkout. Request ví dụ:
+
+```json
+{
+  "medicalServiceId": "1",
+  "scheduleId": "100",
+  "startAt": "2026-12-05T02:00:00Z",
+  "requestKey": "client-generated-uuid",
+  "reason": "Khám tổng quát"
+}
+```
+
+IDs là canonical positive integer strings; requestKey trim 1–64 ký tự, reason trim tối đa
+500 ký tự. Unknown fields bị từ chối, bao gồm doctorId/endAt/priceVnd/depositVnd/paymentStatus/
+appointmentStatus/holdExpiresAt/financialOwnerUserId. Backend xác định doctor, endAt, giá,
+cọc, snapshot, financial owner, refund anchor và policy version `S4-V1`.
+
+201 + `Location: /api/v1/appointment-checkouts/{appointmentId}`; replay cùng creator/key/payload
+trả 200. Fingerprint gồm service, schedule, startAt, patient selection và reason, không gồm
+giá hiện tại. Khác payload trả **409 IDEMPOTENCY_CONFLICT**. Replay không cập nhật snapshot,
+không gia hạn/khôi phục hold và recheck authorization.
+
+### GET `/api/v1/appointment-checkouts/{appointmentId}`
+
+ADMIN/RECEPTIONIST được đọc; PATIENT chỉ đọc theo **financial owner snapshot**, không theo
+liên kết patient hiện tại. Relink không chuyển quyền: owner cũ vẫn đọc được, user mới nhận
+404. DOCTOR nhận 403; legacy appointment không có checkout trả 404. Legacy doctor DTO không
+bổ sung dữ liệu tài chính. Patient mutation qua lifecycle cũ vẫn cần current patient ownership;
+relink không cấp quyền hủy checkout tài chính của owner cũ cho tài khoản mới.
+
+POST/GET dùng ApiResponse hiện có, data gồm đúng các trường:
+
+```json
+{
+  "data": {
+    "appointmentId": "1001",
+    "patientId": "50",
+    "doctorId": "10",
+    "scheduleId": "100",
+    "medicalServiceId": "1",
+    "serviceCode": "GENERAL_CHECKUP",
+    "serviceName": "Khám tổng quát",
+    "priceVnd": "300000",
+    "depositVnd": "50000",
+    "slotMinutes": 30,
+    "startAt": "2026-12-05T02:00:00Z",
+    "endAt": "2026-12-05T02:30:00Z",
+    "status": "AWAITING_PAYMENT",
+    "holdExpiresAt": "2026-12-04T09:40:00Z",
+    "serverNow": "2026-12-04T09:30:00Z",
+    "version": 0
+  }
+}
+```
+
+Money là integer string; timestamps UTC. Không có payment status giả. `status` là lifecycle
+status hiện tại; `serverNow` được lấy lại cho mỗi response. Walk-in chưa linked user có
+financial owner NULL, chỉ staff được đọc checkout.
+
+### Validation, hold và errors
+
+Service/specialty/doctor/account/patient phải active, specialty doctor phải khớp service;
+schedule ACTIVE, duration service bằng schedule, startAt đúng grid, trong tương lai và slot trống.
+Cọc 0 → PENDING, holdExpiresAt NULL. Cọc dương → AWAITING_PAYMENT, deadline đúng createdAt +
+10 phút, startAt ≥ deadline. Snapshot giá/cọc/duration/name/code/refund anchor/policy/owner
+không đổi theo catalog hoặc relink.
+
+`now >= holdExpiresAt` → CANCELLED, cancel reason `PAYMENT_HOLD_EXPIRED`, version tăng,
+notification/audit trong cùng transaction, deadline lịch sử giữ nguyên. GET/replay và booking
+cạnh tranh có thể thu hồi hold hết hạn; không chỉ phụ thuộc scheduler. Availability chưa
+quảng cáo slot trống trước khi hold thực sự được giải phóng. Retry/replay trả trạng thái hiện
+có, không tạo hold mới. Expiration idempotent, mỗi row một transaction ngắn.
+
+AWAITING_PAYMENT không được reschedule/confirm/check-in/no-show hoặc đi qua medical-record
+progression. Trả **409 PAYMENT_REQUIRED**, hoặc **409 PAYMENT_HOLD_EXPIRED** khi deadline đã qua.
+Hủy theo authorized cancellation flow hiện có được phép, không tạo refund. Doctor/schedule/
+patient guards tính cả hold chưa giải phóng. Terminal legacy lifecycle giữ nguyên.
+
+Problem Details hiện có: **503 CHECKOUT_NOT_AVAILABLE**; **409 BOOKING_FLOW_CHANGED**,
+**MEDICAL_SERVICE_INACTIVE**, **SERVICE_SPECIALTY_MISMATCH**, **SERVICE_DURATION_MISMATCH**,
+**PAYMENT_HOLD_TOO_CLOSE**, **PAYMENT_HOLD_EXPIRED**, **PAYMENT_REQUIRED**. Tái sử dụng
+VALIDATION_FAILED, RESOURCE_NOT_FOUND, ACCESS_DENIED, IDEMPOTENCY_CONFLICT, SLOT_ALREADY_BOOKED,
+VERSION_CONFLICT, SPECIALTY_INACTIVE, DOCTOR_INACTIVE, USER_NOT_ACTIVE, PATIENT_INACTIVE,
+SCHEDULE_BLOCKED và APPOINTMENT_CONFLICT; không đưa PII vào response lỗi.

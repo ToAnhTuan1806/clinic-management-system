@@ -1,6 +1,6 @@
 # Database, MySQL QA và CI — ClinicOS FIX-07A
 
-S4-03 phát triển trên baseline `96a9ad07002b1fe5a88f48433349a23a1cd75e62`: working tree bổ sung Flyway **V15 IMPLEMENTED** cho Backend catalog (V1–V14 giữ nguyên),
+S4-03 phát triển trên baseline `96a9ad07002b1fe5a88f48433349a23a1cd75e62`: V15 cung cấp Backend catalog; S4-04-A bổ sung **V16** checkout metadata (V1–V15 giữ nguyên),
 12 bảng nghiệp vụ. MySQL **8.4**, InnoDB, utf8mb4/utf8mb4_0900_ai_ci, UTC.
 Compose chỉ provision DB/user; backend Flyway mới migrate trước Hibernate validate.
 Dev Compose và QA runner là hai môi trường riêng, không chạy test destructive vào dev/production.
@@ -112,7 +112,7 @@ Tag `mysql:8.4` cho phép cập nhật patch. Khi Backend chốt phiên bản, p
 
 ## 5. Flyway hiện hành
 
-[Migration directory](../backend/src/main/resources/db/migration) chứa V1–V15,
+[Migration directory](../backend/src/main/resources/db/migration) chứa V1–V16,
 tên đầy đủ và schema/constraints trong [DATABASE_DESIGN](../docs/database/DATABASE_DESIGN.md).
 Không V001 placeholder. Main bật classpath:db/migration, ddl-auto=validate,
 clean-disabled=true, baseline-on-migrate=false; SQL init tắt. Startup migrate rồi validate JPA.
@@ -183,7 +183,7 @@ Người có quyền Docker vẫn đọc được env container, vì vậy chỉ
 
 Evidence tại `backend/build/s4-01b-<suffix>/evidence.json` và task logs: HEAD, resource names,
 version, counts, trạng thái, SHA-256 migrations trước/sau. Không coi count baseline là discovery cố định.
-Full MySQL suite gồm startup 13-column users, fresh V1–V15, upgrade V13→V14→V15/backfill/constraints/
+Full MySQL suite gồm startup 13-column users, fresh V1–V16, upgrade V13→V14→V15→V16/backfill/constraints/
 null/default/quan hệ và data preservation, Flyway validate, Hibernate validate và regression nâng cấp cũ.
 Gradle failure, failed/skipped JUnit, migration hash đổi hoặc cleanup lỗi làm gate fail;
 exception gốc được giữ khi cleanup cũng lỗi. Thiếu Docker/image là BLOCKED, không silently skip.
@@ -244,3 +244,21 @@ Hibernate application contexts validate trên V15; D11 upgrade giữ checkpoints
 Runner không thay đổi: vẫn dùng 15 isolated schemas (tên biến S4_V14_* là tên checkpoint lịch sử),
 fail-closed, random loopback port và owner cleanup. CLI task label lịch sử được giữ nguyên;
 không cần sửa runner để đổi tên S4-03. Production release gates vẫn PENDING.
+
+## S4-04-A / V16 checkout foundation
+
+[V16](../backend/src/main/resources/db/migration/V16__appointment_checkout_metadata.sql) thêm
+11 appointment columns, hai RESTRICT FKs, snapshot/hold CHECKs và expiration index; giữ nguyên
+active-slot generated UNIQUE. Không có bảng payment hoặc V17. Xem [schema](../docs/database/DATABASE_DESIGN.md#s4-04-a--v16-appointment-checkout-metadata)
+và [API](../docs/API_CONTRACT.md#s4-04-a--appointment-checkout-foundation).
+
+Migration tests giữ checkpoints V9→V10→V12, V13→V14 và V14→V15; bổ sung V15→V16 so sánh toàn bộ
+legacy business rows, metadata NULL/LEGACY, Flyway validate và re-migrate 0. Fresh V1–V16 và
+Hibernate validate chạy trên MySQL QA riêng. H2 fixtures mô phỏng schema, không thay evidence MySQL.
+
+Chạy `python database/qa/validate_s4_01b.py --cleanup` từ root: full Unit/H2, full mysqlTest và
+Backend build; runner tạo schemas/container/volume riêng, loopback port ngẫu nhiên, kiểm tra
+ownership trước cleanup. Không trỏ vào dev/production, không thay shared runner. Checkout HTTP
+và deterministic MySQL races nằm trong suites tự discovery; không cần bật creation gate cho
+mọi context. Gate mặc định false, expiry độc lập; opt-in configuration xem [Backend README](../backend/README.md#s4-04-a--checkout-foundation--v16).
+Production migration/payment readiness và full financial acceptance vẫn PENDING.

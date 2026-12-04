@@ -28,7 +28,7 @@ import org.springframework.security.access.AccessDeniedException;
 class PatientServiceTest {
     private final PatientRepository patients = mock(PatientRepository.class);
     private final UserRepository users = mock(UserRepository.class);
-    private final PatientService service = new PatientService(patients, users);
+    private final PatientService service = new PatientService(patients, users, mock(com.clinicmanagement.repository.AppointmentRepository.class));
 
     @Test
     void doctorCannotAccessPatientList() {
