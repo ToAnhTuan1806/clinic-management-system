@@ -30,7 +30,7 @@ async function runOperationsMock(page, origin) {
       await action()
       checks.push(name)
     } catch (error) {
-      throw Error(name + ' / ' + error.message.split('\n')[0])
+      throw Error(name + ' / ' + error.message)
     }
   }
   const go = async (path) =>
@@ -204,6 +204,9 @@ async function runOperationsMock(page, origin) {
     })
     await go('/login')
     await page.waitForURL('**/login')
+    await wait(
+      page.getByRole('heading', { name: 'Chào mừng trở lại', level: 1 }),
+    )
     await page.evaluate(
       async ({ role, id }) => {
         const store = await import('/src/auth/session-store.ts')
@@ -221,6 +224,12 @@ async function runOperationsMock(page, origin) {
       { role, id },
     )
     await page.waitForURL((url) => url.pathname !== '/login')
+    // Wait for the lazy home route to commit before sending another popstate.
+    await wait(
+      page
+        .getByRole('heading', { level: 1 })
+        .filter({ hasNotText: 'Chào mừng trở lại' }),
+    )
     await go(path)
   }
   const openInbox = async () => {
@@ -720,6 +729,8 @@ test('D13 HTTP MOCK ONLY — role Dashboard and Notification Center candidate co
   baseURL,
 }) => {
   test.setTimeout(180000)
+  page.setDefaultTimeout(10000)
+  page.setDefaultNavigationTimeout(10000)
   const result = await runOperationsMock(
     page,
     baseURL || 'http://127.0.0.1:5174',
