@@ -1,6 +1,14 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useLocation } from 'react-router'
 import { isCheckoutEnabled } from '@/checkout/gateway'
+import { isFinanceEnabled } from '@/finance/model'
+import { refundGateway } from '@/refunds/gateway'
+import {
+  cancellationTypeLabels,
+  financeErrorMessage,
+  formatVndCurrency,
+  type CancellationPreview,
+} from '@/refunds/model'
 import {
   AlertCircle,
   Ban,
@@ -32,11 +40,13 @@ import { Label } from '@/components/ui/label'
 import { Skeleton } from '@/components/ui/skeleton'
 import { bookingGateway } from '@/booking/gateway'
 import {
+  BookingError,
   appointmentStatusLabels,
   bookingMessage,
   canChangeOrCancelAppointment,
   type Appointment,
   type AppointmentStatus,
+  type CancellationType,
 } from '@/booking/model'
 import { scheduleGateway } from '@/schedule/gateway'
 import {
@@ -177,6 +187,14 @@ function AppointmentsWorkspace({ relatedId }: { relatedId: string | null }) {
   // Dialog State: Cancel Appointment
   const [cancelApp, setCancelApp] = useState<Appointment | null>(null)
   const [cancelReason, setCancelReason] = useState('')
+  const [cancelType, setCancelType] =
+    useState<CancellationType>('PATIENT_REQUEST')
+  const [cancelPreviewState, setCancelPreviewState] = useState<{
+    key: string
+    data?: CancellationPreview
+    error?: string
+  } | null>(null)
+  const [cancelPreviewRev, setCancelPreviewRev] = useState(0)
   const [submittingCancel, setSubmittingCancel] = useState(false)
   const [cancelError, setCancelError] = useState<string | null>(null)
 
@@ -333,11 +351,67 @@ function AppointmentsWorkspace({ relatedId }: { relatedId: string | null }) {
     }
   }
 
+  // Fetch authoritative cancellation refund preview when finance gate is ON,
+  // or safely detect SERVICE appointments when checkout is ON while finance UI is OFF (INT-FIN03).
+  const needsCancelPreview =
+    isFinanceEnabled || (isCheckoutEnabled && refundGateway.mode !== 'pending')
+  const cancelPreviewKey =
+    needsCancelPreview && cancelApp
+      ? `${cancelApp.id}:${cancelType}:${cancelPreviewRev}`
+      : ''
+  const currentCancelPreview =
+    cancelPreviewKey && cancelPreviewState?.key === cancelPreviewKey
+      ? cancelPreviewState
+      : null
+  const loadingCancelPreview = Boolean(
+    cancelPreviewKey && currentCancelPreview === null,
+  )
+  const cancelPreview = currentCancelPreview?.data ?? null
+  const cancelPreviewError = currentCancelPreview?.error ?? ''
+  const serviceCancelBlockedByFlag = Boolean(
+    !isFinanceEnabled &&
+    isCheckoutEnabled &&
+    cancelPreview &&
+    cancelPreview.policyVersion,
+  )
+
+  useEffect(() => {
+    if (!needsCancelPreview || !cancelApp || !cancelPreviewKey) return
+    const controller = new AbortController()
+    const effectiveType: CancellationType = isReceptionist
+      ? cancelType
+      : 'PATIENT_REQUEST'
+    void refundGateway
+      .getCancellationPreview(cancelApp.id, effectiveType, controller.signal)
+      .then((preview) => {
+        if (!controller.signal.aborted) {
+          setCancelPreviewState({ key: cancelPreviewKey, data: preview })
+        }
+      })
+      .catch((err) => {
+        if (!controller.signal.aborted) {
+          setCancelPreviewState({
+            key: cancelPreviewKey,
+            error: financeErrorMessage(err),
+          })
+        }
+      })
+    return () => controller.abort()
+  }, [
+    cancelApp,
+    cancelType,
+    cancelPreviewKey,
+    isReceptionist,
+    needsCancelPreview,
+  ])
+
   // Handle open Cancel Dialog
   const handleOpenCancel = (app: Appointment) => {
     setCancelApp(app)
     setCancelReason('')
+    setCancelType('PATIENT_REQUEST')
     setCancelError(null)
+    setCancelPreviewRev((v) => v + 1)
   }
 
   // Handle submit Cancel Appointment
@@ -349,25 +423,66 @@ function AppointmentsWorkspace({ relatedId }: { relatedId: string | null }) {
       setCancelError('Vui lòng nhập lý do hủy lịch khám (1-255 ký tự).')
       return
     }
+    if (serviceCancelBlockedByFlag) {
+      setCancelError(
+        'Lịch khám theo dịch vụ yêu cầu bật tính năng tài chính (VITE_FINANCE_ENABLED=true) để xem trước và xác nhận chính sách hoàn tiền trước khi hủy.',
+      )
+      return
+    }
+    if (isFinanceEnabled && (!cancelPreview || !cancelPreview.canCancel)) {
+      setCancelError(
+        cancelPreview?.blockedReason ||
+          'Chưa tải được dự kiến hoàn tiền từ máy chủ. Vui lòng tải lại xem trước trước khi xác nhận hủy.',
+      )
+      return
+    }
 
     setSubmittingCancel(true)
     setCancelError(null)
 
     try {
+      const isServicePreview = Boolean(
+        isFinanceEnabled && cancelPreview && cancelPreview.policyVersion,
+      )
       await bookingGateway.cancelAppointment({
         appointmentId: cancelApp.id,
         reason: trimmedReason,
-        expectedVersion: cancelApp.version ?? 0,
+        expectedVersion:
+          isFinanceEnabled && cancelPreview
+            ? cancelPreview.appointmentVersion
+            : (cancelApp.version ?? 0),
+        ...(isServicePreview && cancelPreview
+          ? {
+              cancellationType: cancelPreview.cancellationType,
+              expectedRefundAmountVnd: cancelPreview.refundAmountVnd,
+              expectedRetainedAmountVnd: cancelPreview.retainedAmountVnd,
+            }
+          : {}),
       })
 
+      const hasMonetaryRefund = Boolean(
+        cancelPreview && BigInt(cancelPreview.refundAmountVnd) > 0n,
+      )
       setCancelApp(null)
       setFeedback({
         type: 'success',
-        message: `Đã hủy cuộc hẹn ${cancelApp.appointmentCode} thành công. Khung giờ khám đã được giải phóng.`,
+        message:
+          hasMonetaryRefund && cancelPreview
+            ? `Đã hủy cuộc hẹn ${cancelApp.appointmentCode}. Yêu cầu hoàn tiền ${formatVndCurrency(cancelPreview.refundAmountVnd)} đã được tạo ở trạng thái Chờ duyệt hoàn tiền (chưa hoàn tất chuyển tiền).`
+            : `Đã hủy cuộc hẹn ${cancelApp.appointmentCode} thành công. Khung giờ khám đã được giải phóng.`,
       })
       refreshAppointments()
     } catch (err) {
       setCancelError(bookingMessage(err))
+      if (
+        err instanceof BookingError &&
+        (err.code === 'REFUND_PREVIEW_CHANGED' ||
+          err.code === 'VERSION_CONFLICT')
+      ) {
+        // Reload authoritative preview and require explicit reconfirmation; never auto-retry!
+        setCancelPreviewRev((v) => v + 1)
+        refreshAppointments()
+      }
     } finally {
       setSubmittingCancel(false)
     }
@@ -776,6 +891,23 @@ function AppointmentsWorkspace({ relatedId }: { relatedId: string | null }) {
                           </Link>
                         </Button>
                       )}
+                    {isFinanceEnabled &&
+                      role !== 'DOCTOR' &&
+                      (app.status === 'COMPLETED' ||
+                        app.status === 'CANCELLED' ||
+                        app.status === 'NO_SHOW') && (
+                        <Button
+                          asChild
+                          variant="outline"
+                          size="sm"
+                          className="gap-1.5 text-xs h-8"
+                        >
+                          <Link to={`/bills?appointmentId=${app.id}`}>
+                            <FileText className="size-3.5" aria-hidden="true" />
+                            <span>Hóa đơn nội bộ</span>
+                          </Link>
+                        </Button>
+                      )}
                     {permissions.canChange && (
                       <Button
                         type="button"
@@ -873,6 +1005,15 @@ function AppointmentsWorkspace({ relatedId }: { relatedId: string | null }) {
                   )}
                 </span>
               </div>
+              {isFinanceEnabled && (
+                <div className="mt-2 rounded-md border border-primary/20 bg-primary/5 p-2.5 text-[11px] leading-relaxed text-foreground">
+                  <strong>Chính sách đổi lịch & bảo lưu tiền cọc:</strong> Giữ
+                  nguyên bác sĩ, dịch vụ và tiền đặt cọc đã thanh toán. Cả mốc
+                  tính hoàn tiền gốc và khung giờ mới đều phải cách hiện tại ít
+                  nhất 2 giờ; mốc tính hoàn tiền không được gia hạn khi đổi sang
+                  ngày muộn hơn.
+                </div>
+              )}
             </div>
           )}
 
@@ -1026,6 +1167,121 @@ function AppointmentsWorkspace({ relatedId }: { relatedId: string | null }) {
             khai cho bệnh nhân khác. Bạn sẽ không thể hoàn tác thao tác này.
           </div>
 
+          {serviceCancelBlockedByFlag && (
+            <Alert variant="destructive" role="alert" className="my-3">
+              <AlertCircle className="size-4" aria-hidden="true" />
+              <AlertDescription className="text-xs leading-relaxed">
+                Lịch khám theo dịch vụ yêu cầu bật tính năng tài chính (
+                <code>VITE_FINANCE_ENABLED=true</code>) để xem trước và xác nhận
+                chính sách hoàn tiền S4-V1 trước khi hủy. Không cho phép gửi yêu
+                cầu hủy legacy bỏ qua xác nhận hoàn tiền.
+              </AlertDescription>
+            </Alert>
+          )}
+
+          {/* S4-06 Authoritative Cancellation Preview & Refund Policy (FE-FIN04, FE-FIN05, FE-FIN06) */}
+          {isFinanceEnabled && cancelApp && (
+            <div className="my-3 space-y-2.5 rounded-lg border bg-muted/30 p-3 text-xs">
+              {isReceptionist && (
+                <div className="space-y-1.5">
+                  <Label
+                    htmlFor="cancel-type-select"
+                    className="text-xs font-semibold"
+                  >
+                    Phân loại hủy lịch:
+                  </Label>
+                  <select
+                    id="cancel-type-select"
+                    value={cancelType}
+                    onChange={(e) => {
+                      setCancelType(e.target.value as CancellationType)
+                      setCancelError(null)
+                    }}
+                    disabled={submittingCancel}
+                    className="h-9 w-full rounded-md border border-input bg-background px-2.5 text-xs text-foreground"
+                  >
+                    <option value="PATIENT_REQUEST">
+                      {cancellationTypeLabels.PATIENT_REQUEST}
+                    </option>
+                    <option value="CLINIC_INITIATED">
+                      {cancellationTypeLabels.CLINIC_INITIATED}
+                    </option>
+                  </select>
+                </div>
+              )}
+
+              {loadingCancelPreview ? (
+                <div className="flex items-center gap-2 text-muted-foreground">
+                  <Loader2
+                    className="size-3.5 animate-spin"
+                    aria-hidden="true"
+                  />
+                  <span>Đang tải dự kiến hoàn tiền từ máy chủ...</span>
+                </div>
+              ) : cancelPreviewError ? (
+                <Alert variant="destructive" role="alert">
+                  <AlertDescription className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span>{cancelPreviewError}</span>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => setCancelPreviewRev((v) => v + 1)}
+                    >
+                      Tải lại xem trước
+                    </Button>
+                  </AlertDescription>
+                </Alert>
+              ) : cancelPreview ? (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-foreground">
+                      Dự kiến hoàn tiền (máy chủ tính)
+                    </span>
+                    {cancelPreview.policyVersion && (
+                      <Badge variant="outline" className="text-[10px]">
+                        Chính sách {cancelPreview.policyVersion}
+                      </Badge>
+                    )}
+                  </div>
+                  <dl className="grid grid-cols-2 gap-1.5 text-xs">
+                    <dt className="text-muted-foreground">
+                      Tiền cọc đủ điều kiện:
+                    </dt>
+                    <dd className="text-right font-medium tabular-nums">
+                      {formatVndCurrency(cancelPreview.eligibleDepositVnd)}
+                    </dd>
+                    <dt className="text-muted-foreground">Tỷ lệ hoàn tiền:</dt>
+                    <dd className="text-right font-semibold tabular-nums">
+                      {cancelPreview.refundPercent}%
+                    </dd>
+                    <dt className="text-muted-foreground">
+                      Số tiền hoàn dự kiến:
+                    </dt>
+                    <dd className="text-right font-semibold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                      {formatVndCurrency(cancelPreview.refundAmountVnd)}
+                    </dd>
+                    <dt className="text-muted-foreground">Số tiền giữ lại:</dt>
+                    <dd className="text-right font-medium tabular-nums">
+                      {formatVndCurrency(cancelPreview.retainedAmountVnd)}
+                    </dd>
+                  </dl>
+                  <p className="text-[11px] leading-relaxed text-muted-foreground">
+                    {cancelPreview.policyVersion
+                      ? 'Quy định S4-V1: hủy trước >= 24 giờ hoàn 100%, từ 2 đến dưới 24 giờ hoàn 50% (làm tròn xuống VND), dưới 2 giờ hoàn 0%; phòng khám hủy hoàn 100%. Hoàn tiền tạo ở trạng thái Chờ duyệt.'
+                      : 'Lịch khám không có tiền đặt cọc đã thu — không phát sinh giao dịch hoàn tiền.'}
+                  </p>
+                  {!cancelPreview.canCancel && (
+                    <p className="font-medium text-destructive">
+                      {cancelPreview.blockedReason ||
+                        'Không thể hủy lịch hẹn này ở thời điểm hiện tại.'}
+                    </p>
+                  )}
+                </div>
+              ) : null}
+            </div>
+          )}
+
           {/* Reason Input */}
           <div className="space-y-1.5">
             <div className="flex items-center justify-between">
@@ -1063,7 +1319,14 @@ function AppointmentsWorkspace({ relatedId }: { relatedId: string | null }) {
               variant="destructive"
               size="sm"
               onClick={handleConfirmCancel}
-              disabled={!cancelReason.trim() || submittingCancel}
+              disabled={
+                !cancelReason.trim() ||
+                submittingCancel ||
+                serviceCancelBlockedByFlag ||
+                (needsCancelPreview && loadingCancelPreview) ||
+                (isFinanceEnabled &&
+                  (!cancelPreview || !cancelPreview.canCancel))
+              }
               className="gap-2"
             >
               {submittingCancel ? (

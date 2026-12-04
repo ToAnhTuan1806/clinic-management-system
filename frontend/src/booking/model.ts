@@ -70,11 +70,16 @@ export interface ChangeSlotDraft {
   expectedVersion: number
 }
 
+export type CancellationType = 'PATIENT_REQUEST' | 'CLINIC_INITIATED'
+
 export interface CancelAppointmentDraft {
   appointmentId: string
   reason?: string // Cancellation reason (max 255 chars)
   cancellationReason?: string // Alias for schema V7
   expectedVersion: number
+  cancellationType?: CancellationType
+  expectedRefundAmountVnd?: string
+  expectedRetainedAmountVnd?: string
 }
 
 export interface AppointmentActionDraft {
@@ -133,11 +138,13 @@ export type BookingErrorCode =
   | 'VALIDATION_FAILED'
   | 'SLOT_UNAVAILABLE'
   | 'VERSION_CONFLICT'
+  | 'REFUND_PREVIEW_CHANGED'
   | 'INVALID_STATE_TRANSITION'
   | 'APPOINTMENT_PAST'
   | 'BOOKING_FLOW_CHANGED'
   | 'PAYMENT_REQUIRED'
   | 'PAYMENT_HOLD_EXPIRED'
+  | 'SERVICE_DURATION_MISMATCH'
   | 'UNAUTHORIZED'
   | 'FORBIDDEN'
   | 'NOT_FOUND'
@@ -170,6 +177,8 @@ export function bookingErrorMessage(code: BookingErrorCode): string {
       return 'Khung giờ này vừa được người khác đặt trước hoặc không còn khả dụng. Vui lòng chọn khung giờ khác (409 Conflict).'
     case 'VERSION_CONFLICT':
       return 'Dữ liệu cuộc hẹn đã được cập nhật bởi một phiên khác. Vui lòng tải lại dữ liệu mới nhất (409 Conflict).'
+    case 'REFUND_PREVIEW_CHANGED':
+      return 'Số tiền hoàn dự kiến đã thay đổi theo mốc thời gian mới. Vui lòng xem lại bảng dự kiến hoàn tiền và xác nhận lại.'
     case 'INVALID_STATE_TRANSITION':
       return 'Không thể thay đổi hoặc hủy cuộc hẹn ở trạng thái hiện tại (409 Conflict).'
     case 'APPOINTMENT_PAST':
@@ -180,6 +189,8 @@ export function bookingErrorMessage(code: BookingErrorCode): string {
       return 'Lịch hẹn đang chờ thanh toán đặt cọc nên chưa thể thực hiện thao tác này.'
     case 'PAYMENT_HOLD_EXPIRED':
       return 'Thời gian giữ chỗ thanh toán đã hết hạn. Vui lòng chọn lại khung giờ khám mới.'
+    case 'SERVICE_DURATION_MISMATCH':
+      return 'Ca trực mới không có thời lượng khung giờ tương thích với dịch vụ đã đặt.'
     case 'VALIDATION_FAILED':
       return 'Thông tin đặt lịch không hợp lệ. Vui lòng kiểm tra lại.'
     case 'UNAUTHORIZED':

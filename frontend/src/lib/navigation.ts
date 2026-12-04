@@ -4,8 +4,10 @@ import {
   CalendarDays,
   ClipboardList,
   CreditCard,
+  FileText,
   LayoutDashboard,
   Layers2,
+  RotateCcw,
   Settings2,
   ShieldCheck,
   Stethoscope,
@@ -134,6 +136,24 @@ export const navigation = [
     icon: CreditCard,
     description:
       'Theo dõi giao dịch đặt cọc, trạng thái xác minh và đối soát thanh toán.',
+  },
+  {
+    path: '/refunds',
+    roles: ['PATIENT', 'RECEPTIONIST', 'ADMIN'] as readonly Role[],
+    label: 'Hoàn tiền',
+    title: 'Quản lý hoàn tiền',
+    icon: RotateCcw,
+    description:
+      'Theo dõi yêu cầu hoàn tiền theo chính sách, duyệt và ghi nhận hoàn tất.',
+  },
+  {
+    path: '/bills',
+    roles: ['PATIENT', 'RECEPTIONIST', 'ADMIN'] as readonly Role[],
+    label: 'Hóa đơn nội bộ',
+    title: 'Hóa đơn nội bộ & phiếu thu',
+    icon: FileText,
+    description:
+      'Lập, phát hành hóa đơn nội bộ và ghi nhận phiếu thu phần còn lại.',
   },
   {
     path: '/reports',

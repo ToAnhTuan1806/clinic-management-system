@@ -233,6 +233,10 @@ function handleBookingError(error: unknown): never {
         throw new BookingError('PAYMENT_REQUIRED', 409)
       if (code === 'PAYMENT_HOLD_EXPIRED')
         throw new BookingError('PAYMENT_HOLD_EXPIRED', 409)
+      if (code === 'REFUND_PREVIEW_CHANGED')
+        throw new BookingError('REFUND_PREVIEW_CHANGED', 409)
+      if (code === 'SERVICE_DURATION_MISMATCH')
+        throw new BookingError('SERVICE_DURATION_MISMATCH', 409)
       if (code.includes('VERSION_CONFLICT'))
         throw new BookingError('VERSION_CONFLICT', 409)
       if (code.includes('INVALID_STATE'))
@@ -273,6 +277,12 @@ function handleBookingError(error: unknown): never {
     }
     if (codeStr === 'PAYMENT_HOLD_EXPIRED') {
       throw new BookingError('PAYMENT_HOLD_EXPIRED', 409)
+    }
+    if (codeStr === 'REFUND_PREVIEW_CHANGED') {
+      throw new BookingError('REFUND_PREVIEW_CHANGED', 409)
+    }
+    if (codeStr === 'SERVICE_DURATION_MISMATCH') {
+      throw new BookingError('SERVICE_DURATION_MISMATCH', 409)
     }
     if (
       codeStr.includes('VERSION_CONFLICT') ||
@@ -547,9 +557,18 @@ export function createBookingApi(client: AxiosInstance): BookingGateway {
           draft.cancellationReason ??
           ''
         ).trim()
-        const payload = {
+        const payload: Record<string, unknown> = {
           reason: cancelReason,
           expectedVersion: draft.expectedVersion,
+        }
+        if (draft.cancellationType) {
+          payload.cancellationType = draft.cancellationType
+        }
+        if (draft.expectedRefundAmountVnd !== undefined) {
+          payload.expectedRefundAmountVnd = draft.expectedRefundAmountVnd
+        }
+        if (draft.expectedRetainedAmountVnd !== undefined) {
+          payload.expectedRetainedAmountVnd = draft.expectedRetainedAmountVnd
         }
         const res = await client.post(
           `/api/v1/appointments/${draft.appointmentId}/cancellation`,
