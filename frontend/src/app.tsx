@@ -22,6 +22,7 @@ const Booking = lazy(() => import('@/pages/booking'))
 const Forbidden = lazy(() => import('@/pages/forbidden'))
 const NotFound = lazy(() => import('@/pages/not-found'))
 const Directory = lazy(() => import('@/pages/directory'))
+const MedicalServices = lazy(() => import('@/pages/medical-services'))
 const Patients = lazy(() => import('@/pages/patients'))
 const Profile = lazy(() => import('@/pages/profile'))
 const Schedules = lazy(() => import('@/pages/schedules'))
@@ -114,6 +115,8 @@ export default function App() {
                               <Reports />
                             ) : item.path === '/audit-logs' ? (
                               <AuditLogs />
+                            ) : item.path === '/services' ? (
+                              <MedicalServices />
                             ) : item.path === '/doctors' ||
                               item.path === '/specialties' ? (
                               <Directory

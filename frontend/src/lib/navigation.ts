@@ -8,6 +8,7 @@ import {
   Settings2,
   ShieldCheck,
   Stethoscope,
+  Tag,
   UserCheck,
   UserRound,
   UsersRound,
@@ -41,6 +42,15 @@ export const navigation = [
     title: 'Chuyên khoa',
     icon: Layers2,
     description: 'Danh mục chuyên khoa và trạng thái phục vụ.',
+  },
+  {
+    path: '/services',
+    roles: ['ADMIN', 'RECEPTIONIST'] as readonly Role[],
+    label: 'Dịch vụ khám',
+    title: 'Danh mục dịch vụ khám',
+    icon: Tag,
+    description:
+      'Quản lý dịch vụ khám, giá dịch vụ, tiền đặt cọc và thời lượng.',
   },
   {
     path: '/patients',
