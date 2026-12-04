@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.clinicmanagement.entity.Role;
 import com.clinicmanagement.repository.DoctorRepository;
+import com.clinicmanagement.repository.PatientRepository;
 import com.clinicmanagement.repository.UserRepository;
 import com.clinicmanagement.service.JwtTokenService;
 import java.net.URI;
@@ -49,6 +50,7 @@ class MySqlAppointmentConcurrencyTest extends TestSecurityProperties {
     @Autowired private UserRepository users;
     @Autowired private JwtTokenService tokens;
     @Autowired private DoctorRepository doctors;
+    @Autowired private PatientRepository patients;
     private String bearer;
     private Instant source;
     private Instant target;
@@ -174,6 +176,14 @@ class MySqlAppointmentConcurrencyTest extends TestSecurityProperties {
             waiting.countDown();
             return invocation.proceed();
         };
+        MethodInterceptor userGate = invocation -> {
+            if (invocation.getMethod().getName().equals("findLocked") && acquired.getCount() == 0) waiting.countDown();
+            return invocation.proceed();
+        };
+        var patientProxy = (Advised) patients;
+        patientProxy.addAdvice(0, userGate);
+        var userProxy = (Advised) users;
+        userProxy.addAdvice(0, userGate);
         var proxy = (Advised) doctors;
         proxy.addAdvice(0, gate);
         try (var executor = Executors.newFixedThreadPool(2)) {
@@ -190,6 +200,8 @@ class MySqlAppointmentConcurrencyTest extends TestSecurityProperties {
             }
         } finally {
             proxy.removeAdvice(gate);
+            userProxy.removeAdvice(userGate);
+            patientProxy.removeAdvice(userGate);
         }
     }
 

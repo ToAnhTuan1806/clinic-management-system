@@ -86,6 +86,11 @@ class AppointmentServiceTest {
         User recUser = User.registerPatient("rec@clinic.test", "hash", "Rec");
         ReflectionTestUtils.setField(recUser, "id", 3L);
         when(userRepository.findById(3L)).thenReturn(Optional.of(recUser));
+        when(patientRepository.findLocked(10L)).thenReturn(Optional.of(patient));
+        DoctorRepository.Links links = mock(DoctorRepository.Links.class);
+        when(links.getUserId()).thenReturn(2L);
+        when(doctorRepository.findLinks(20L)).thenReturn(Optional.of(links));
+        when(userRepository.findLocked(2L)).thenReturn(Optional.of(doctorUser));
         when(doctorRepository.findLocked(20L)).thenReturn(Optional.of(doctor));
     }
 
@@ -111,6 +116,12 @@ class AppointmentServiceTest {
 
         AppointmentBookingResult result = service.bookAppointment(patientAuth, request);
 
+        var locks = inOrder(patientRepository, userRepository, doctorRepository, entityManager);
+        locks.verify(patientRepository).findLocked(10L);
+        locks.verify(entityManager).refresh(patient);
+        locks.verify(userRepository).findLocked(2L);
+        locks.verify(doctorRepository).findLocked(20L);
+        locks.verify(entityManager).refresh(doctor);
         assertThat(result.replayed()).isFalse();
         assertThat(result.appointment().id()).isEqualTo("500");
         assertThat(result.appointment().patientId()).isEqualTo("10");

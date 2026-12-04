@@ -5,6 +5,7 @@ import com.clinicmanagement.entity.*;
 import com.clinicmanagement.exception.ManagementException;
 import com.clinicmanagement.repository.*;
 import com.clinicmanagement.security.AuthenticatedUser;
+import java.time.Clock;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.TreeSet;
@@ -16,6 +17,7 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.annotation.Isolation;
 
 @Service
 @Transactional(readOnly = true)
@@ -24,11 +26,13 @@ public class DoctorService {
     private final DoctorRepository doctors;
     private final SpecialtyRepository specialties;
     private final UserRepository users;
+    private final Clock clock;
 
-    public DoctorService(DoctorRepository doctors, SpecialtyRepository specialties, UserRepository users) {
+    public DoctorService(DoctorRepository doctors, SpecialtyRepository specialties, UserRepository users, Clock clock) {
         this.doctors = doctors;
         this.specialties = specialties;
         this.users = users;
+        this.clock = clock;
     }
 
     @PreAuthorize("hasRole('ADMIN')")
@@ -88,7 +92,8 @@ public class DoctorService {
                 CatalogValues.optionalText(request.biography()), request.isActive() == null || request.isActive()));
     }
 
-    @Transactional
+    // The projection read before the parent locks must not pin a stale MySQL snapshot.
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     @PreAuthorize("hasRole('ADMIN')")
     public DoctorView patch(Long id, DoctorPatchRequest request) {
         if (request.specialtyId() == null && request.doctorCode() == null && request.licenseNumber() == null
@@ -105,6 +110,11 @@ public class DoctorService {
         Doctor doctor = doctors.findLocked(id).orElseThrow(ManagementException::missing);
         if (!doctor.getSpecialty().getId().equals(links.getSpecialtyId()) || !doctor.getUser().getId().equals(links.getUserId())) {
             throw ManagementException.conflict("DOCTOR_CONCURRENT_UPDATE", "Doctor changed; reload and retry.");
+        }
+        if (doctor.isActive() && Boolean.FALSE.equals(request.isActive())
+                && doctors.hasAppointmentsRequiringAttention(id, clock.instant())) {
+            throw ManagementException.conflict("DOCTOR_HAS_ACTIVE_APPOINTMENTS",
+                    "Doctor has appointments requiring attention. Resolve them before deactivation.");
         }
         if (!Boolean.FALSE.equals(request.isActive())) {
             eligible(user);
