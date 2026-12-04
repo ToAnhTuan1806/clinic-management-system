@@ -54,6 +54,7 @@ const data = (body: unknown): unknown => {
 export function decodeAppointment(value: unknown): Appointment {
   const row = object(value)
   const statusValues: AppointmentStatus[] = [
+    'AWAITING_PAYMENT',
     'PENDING',
     'CONFIRMED',
     'CHECKED_IN',

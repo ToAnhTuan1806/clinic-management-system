@@ -9,6 +9,7 @@ import {
 } from '@/schedule/model'
 
 export type AppointmentStatus =
+  | 'AWAITING_PAYMENT'
   | 'PENDING'
   | 'CONFIRMED'
   | 'CHECKED_IN'
@@ -197,6 +198,7 @@ export function bookingMessage(error: unknown): string {
 }
 
 export const appointmentStatusLabels: Record<AppointmentStatus, string> = {
+  AWAITING_PAYMENT: 'Chờ thanh toán',
   PENDING: 'Chờ xác nhận',
   CONFIRMED: 'Đã xác nhận',
   CHECKED_IN: 'Đã tiếp đón',
