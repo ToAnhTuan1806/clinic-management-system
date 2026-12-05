@@ -488,7 +488,11 @@ export async function runDirectoryMock(
             exact: true,
           }),
         )
-        await page.keyboard.press('Escape')
+        // Wait for pending-save dismissal protection and modal teardown before the next fault.
+        await dialog()
+          .getByRole('button', { name: 'Đóng hộp thoại', exact: true })
+          .click()
+        await dialog().waitFor({ state: 'detached' })
         const notice = page.getByRole('button', {
           name: 'Đóng thông báo',
           exact: true,

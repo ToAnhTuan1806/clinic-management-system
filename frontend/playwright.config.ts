@@ -22,6 +22,8 @@ export default defineConfig({
       VITE_BOOKING_MOCK: 'true',
       VITE_HISTORY_MOCK: 'true',
       VITE_PRESCRIPTION_MOCK: 'true',
+      VITE_SERVICE_CATALOG_MOCK: 'true',
+      VITE_D13_API_READY: 'false',
     },
   },
 })

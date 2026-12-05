@@ -3,11 +3,15 @@ import {
   CalendarClock,
   CalendarDays,
   ClipboardList,
+  CreditCard,
+  FileText,
   LayoutDashboard,
   Layers2,
+  RotateCcw,
   Settings2,
   ShieldCheck,
   Stethoscope,
+  Tag,
   UserCheck,
   UserRound,
   UsersRound,
@@ -41,6 +45,15 @@ export const navigation = [
     title: 'Chuyên khoa',
     icon: Layers2,
     description: 'Danh mục chuyên khoa và trạng thái phục vụ.',
+  },
+  {
+    path: '/services',
+    roles: ['ADMIN', 'RECEPTIONIST'] as readonly Role[],
+    label: 'Dịch vụ khám',
+    title: 'Danh mục dịch vụ khám',
+    icon: Tag,
+    description:
+      'Quản lý dịch vụ khám, giá dịch vụ, tiền đặt cọc và thời lượng.',
   },
   {
     path: '/patients',
@@ -114,6 +127,33 @@ export const navigation = [
     title: 'Đặt lịch khám',
     icon: CalendarDays,
     description: 'Không gian đặt lịch và theo dõi lịch khám của bạn.',
+  },
+  {
+    path: '/payments',
+    roles: ['PATIENT', 'RECEPTIONIST', 'ADMIN'] as readonly Role[],
+    label: 'Thanh toán',
+    title: 'Quản lý thanh toán đặt cọc',
+    icon: CreditCard,
+    description:
+      'Theo dõi giao dịch đặt cọc, trạng thái xác minh và đối soát thanh toán.',
+  },
+  {
+    path: '/refunds',
+    roles: ['PATIENT', 'RECEPTIONIST', 'ADMIN'] as readonly Role[],
+    label: 'Hoàn tiền',
+    title: 'Quản lý hoàn tiền',
+    icon: RotateCcw,
+    description:
+      'Theo dõi yêu cầu hoàn tiền theo chính sách, duyệt và ghi nhận hoàn tất.',
+  },
+  {
+    path: '/bills',
+    roles: ['PATIENT', 'RECEPTIONIST', 'ADMIN'] as readonly Role[],
+    label: 'Hóa đơn nội bộ',
+    title: 'Hóa đơn nội bộ & phiếu thu',
+    icon: FileText,
+    description:
+      'Lập, phát hành hóa đơn nội bộ và ghi nhận phiếu thu phần còn lại.',
   },
   {
     path: '/reports',

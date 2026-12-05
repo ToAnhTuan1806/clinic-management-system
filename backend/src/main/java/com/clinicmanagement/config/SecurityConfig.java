@@ -3,6 +3,7 @@ package com.clinicmanagement.config;
 import com.clinicmanagement.exception.ApiProblems;
 import com.clinicmanagement.security.ActiveUserJwtConverter;
 import com.clinicmanagement.security.AuthRateLimitFilter;
+import com.clinicmanagement.security.ClientIpResolver;
 import jakarta.servlet.DispatcherType;
 import java.io.IOException;
 import java.util.List;
@@ -41,7 +42,10 @@ public class SecurityConfig {
             @Value("${clinic.security.rate-limit.enabled:true}") boolean rateLimitEnabled,
             @Value("${clinic.security.rate-limit.login-max-requests:10}") int loginMaxRequests,
             @Value("${clinic.security.rate-limit.register-max-requests:5}") int registerMaxRequests,
-            @Value("${clinic.security.rate-limit.window-seconds:60}") long rateLimitWindowSeconds) throws Exception {
+            @Value("${clinic.security.rate-limit.window-seconds:60}") long rateLimitWindowSeconds,
+            @Value("${clinic.security.trusted-proxy.enabled:false}") boolean trustedProxyEnabled,
+            @Value("${clinic.security.trusted-proxy.addresses:}") String trustedProxyAddresses) throws Exception {
+        ClientIpResolver clientIpResolver = ClientIpResolver.fromConfig(trustedProxyEnabled, trustedProxyAddresses);
         AuthenticationEntryPoint unauthorized = (request, response, exception) -> {
             response.setHeader(HttpHeaders.WWW_AUTHENTICATE, "Bearer");
             boolean supplied = request.getHeader(HttpHeaders.AUTHORIZATION) != null;
@@ -56,6 +60,16 @@ public class SecurityConfig {
                 .authorizeHttpRequests(authorize -> authorize
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/health").permitAll()
+                        .requestMatchers(HttpMethod.GET,"/api/v1/appointments/{id:[0-9]+}/cancellation-preview").hasAnyRole("PATIENT","RECEPTIONIST")
+                        .requestMatchers(HttpMethod.GET,"/api/v1/receipts/{id:[0-9]+}/refund-eligibility").hasRole("ADMIN")
+                        .requestMatchers(HttpMethod.GET,"/api/v1/refunds","/api/v1/refunds/{id:[0-9]+}","/api/v1/bills","/api/v1/bills/{id:[0-9]+}","/api/v1/bills/{id:[0-9]+}/receipts","/api/v1/receipts/{id:[0-9]+}","/api/v1/appointments/{id:[0-9]+}/refunds","/api/v1/appointments/{id:[0-9]+}/bill").hasAnyRole("ADMIN","RECEPTIONIST","PATIENT")
+                        .requestMatchers(HttpMethod.POST,"/api/v1/receipts/{id:[0-9]+}/refunds","/api/v1/refunds/{id:[0-9]+}/approval","/api/v1/refunds/{id:[0-9]+}/review","/api/v1/refunds/{id:[0-9]+}/completion").hasRole("ADMIN")
+                        .requestMatchers(HttpMethod.POST,"/api/v1/appointments/{id:[0-9]+}/bill","/api/v1/appointments/{id:[0-9]+}/bill/issuance","/api/v1/bills/{id:[0-9]+}/receipts").hasAnyRole("ADMIN","RECEPTIONIST")
+                        .requestMatchers(HttpMethod.GET,"/api/v1/reports/financial").hasRole("ADMIN")
+                        .requestMatchers(HttpMethod.POST, "/api/v1/payment-webhooks/payos").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/v1/payments", "/api/v1/payments/{id:[0-9]+}", "/api/v1/appointments/{id:[0-9]+}/payment").hasAnyRole("ADMIN", "RECEPTIONIST", "PATIENT")
+                        .requestMatchers(HttpMethod.POST, "/api/v1/payments/*/reconciliation").hasRole("ADMIN")
+                        .requestMatchers(HttpMethod.GET, "/api/v1/payment-reconciliation").hasRole("ADMIN")
                         .requestMatchers(HttpMethod.POST, "/api/v1/auth/register", "/api/v1/auth/login",
                                 "/api/v1/auth/google").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/auth/me")
@@ -74,6 +88,10 @@ public class SecurityConfig {
                             .hasAnyRole("ADMIN", "RECEPTIONIST", "PATIENT")
                         .requestMatchers(HttpMethod.PATCH, "/api/v1/patients/*")
                             .hasAnyRole("ADMIN", "RECEPTIONIST")
+                        .requestMatchers(HttpMethod.GET, "/api/v1/medical-services", "/api/v1/medical-services/*")
+                            .hasAnyRole("ADMIN", "RECEPTIONIST", "DOCTOR", "PATIENT")
+                        .requestMatchers(HttpMethod.POST, "/api/v1/medical-services").hasRole("ADMIN")
+                        .requestMatchers(HttpMethod.PATCH, "/api/v1/medical-services/*").hasRole("ADMIN")
                         .requestMatchers(HttpMethod.GET, "/api/v1/doctors/eligible-users").hasRole("ADMIN")
                         .requestMatchers(HttpMethod.GET, "/api/v1/doctors", "/api/v1/doctors/*",
                                 "/api/v1/specialties", "/api/v1/specialties/*")
@@ -93,6 +111,8 @@ public class SecurityConfig {
                                 "/api/v1/appointments/*/check-in",
                                 "/api/v1/appointments/*/no-show")
                             .hasRole("RECEPTIONIST")
+                        .requestMatchers(HttpMethod.POST, "/api/v1/appointment-checkouts").hasAnyRole("RECEPTIONIST", "PATIENT")
+                        .requestMatchers(HttpMethod.GET, "/api/v1/appointment-checkouts/*").hasAnyRole("ADMIN", "RECEPTIONIST", "PATIENT")
                         .requestMatchers(HttpMethod.POST, "/api/v1/appointments")
                             .hasAnyRole("RECEPTIONIST", "PATIENT")
                         .requestMatchers(HttpMethod.PATCH, "/api/v1/appointments/*/slot")
@@ -145,7 +165,7 @@ public class SecurityConfig {
                 .addFilterBefore(corsFilter(allowedOrigins, objectMapper), CsrfFilter.class)
                 .addFilterAfter(new AuthRateLimitFilter(
                         rateLimitEnabled, loginMaxRequests, registerMaxRequests,
-                        rateLimitWindowSeconds, objectMapper), CorsFilter.class)
+                        rateLimitWindowSeconds, objectMapper, clientIpResolver), CorsFilter.class)
                 .oauth2ResourceServer(resource -> resource
                         .jwt(jwt -> jwt.jwtAuthenticationConverter(converter))
                         .authenticationEntryPoint(unauthorized).accessDeniedHandler(forbidden))

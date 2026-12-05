@@ -8,7 +8,7 @@ import type { AppointmentStatus } from '@/booking/model'
 
 // DTOs aligned with Backend workspace API_CONTRACT §3.11 and D13 controllers.
 // MySQL V12 verified. D13 is enabled unless deliberately disabled for maintenance.
-export const statuses: AppointmentStatus[] = [
+export const statuses = [
   'PENDING',
   'CONFIRMED',
   'CHECKED_IN',
@@ -16,13 +16,15 @@ export const statuses: AppointmentStatus[] = [
   'COMPLETED',
   'CANCELLED',
   'NO_SHOW',
-]
+] as const satisfies readonly AppointmentStatus[]
 export interface Summary {
   from: string
   to: string
   timezone: 'Asia/Ho_Chi_Minh'
   totalAppointments: number
-  appointmentsByStatus: Record<AppointmentStatus, number>
+  appointmentsByStatus: Record<(typeof statuses)[number], number> & {
+    AWAITING_PAYMENT?: number
+  }
   checkedInCount: number
   completedCount: number
   uniquePatients: number
@@ -36,6 +38,7 @@ export const notificationLabels = {
   APPOINTMENT_RESCHEDULED: 'Lịch khám đã được đổi giờ',
   APPOINTMENT_CANCELLED: 'Lịch khám đã được hủy',
   APPOINTMENT_CONFIRMED: 'Lịch khám đã được xác nhận',
+  PAYMENT_RECEIVED: 'Đã nhận tiền đặt cọc lịch khám',
 } as const
 export interface Notification {
   id: string
@@ -126,9 +129,14 @@ export function decodeSummary(value: unknown): Summary {
     checkedInCount: row.checkedInCount as number,
     completedCount: row.completedCount as number,
     uniquePatients: row.uniquePatients as number,
-    appointmentsByStatus: Object.fromEntries(
-      statuses.map((s) => [s, distribution[s]]),
-    ) as Summary['appointmentsByStatus'],
+    appointmentsByStatus: {
+      ...(Object.fromEntries(
+        statuses.map((s) => [s, distribution[s]]),
+      ) as Record<(typeof statuses)[number], number>),
+      ...(count(distribution.AWAITING_PAYMENT)
+        ? { AWAITING_PAYMENT: distribution.AWAITING_PAYMENT }
+        : {}),
+    },
   }
 }
 export function decodeNotificationPage(

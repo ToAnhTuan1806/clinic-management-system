@@ -5,6 +5,7 @@ import com.clinicmanagement.entity.Role;
 import com.clinicmanagement.entity.Specialty;
 import com.clinicmanagement.exception.ManagementException;
 import com.clinicmanagement.repository.DoctorRepository;
+import com.clinicmanagement.repository.MedicalServiceRepository;
 import com.clinicmanagement.repository.SpecialtyRepository;
 import com.clinicmanagement.security.AuthenticatedUser;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -21,10 +22,12 @@ import org.springframework.transaction.annotation.Transactional;
 public class SpecialtyService {
     private final SpecialtyRepository specialties;
     private final DoctorRepository doctors;
+    private final MedicalServiceRepository services;
 
-    public SpecialtyService(SpecialtyRepository specialties, DoctorRepository doctors) {
+    public SpecialtyService(SpecialtyRepository specialties, DoctorRepository doctors, MedicalServiceRepository services) {
         this.specialties = specialties;
         this.doctors = doctors;
+        this.services = services;
     }
 
     public PageResponse<SpecialtyResponse> list(AuthenticatedUser viewer, String q, Boolean active, int page, int size) {
@@ -68,6 +71,9 @@ public class SpecialtyService {
         boolean active = request.isActive() == null ? specialty.isActive() : request.isActive();
         if (!active && doctors.existsBySpecialtyIdAndActiveTrue(id)) {
             throw ManagementException.conflict("SPECIALTY_HAS_ACTIVE_DOCTORS", "Specialty still has active doctors.");
+        }
+        if (specialty.isActive() && !active && services.existsBySpecialtyIdAndActiveTrue(id)) {
+            throw ManagementException.conflict("SPECIALTY_HAS_ACTIVE_SERVICES", "Specialty still has active medical services.");
         }
         unique(code, name, id);
         specialty.update(code, name, request.description() == null ? specialty.getDescription()

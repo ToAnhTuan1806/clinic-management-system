@@ -204,7 +204,7 @@ export function createPatientApi(client: AxiosInstance): PatientGateway {
         return decodePatient(data(response.data))
       }),
 
-    savePatient: (value, draft, signal) =>
+    savePatient: (value, draft, signal, options) =>
       request(async () => {
         check(validatePatient(draft))
         const current = actor()
@@ -216,6 +216,9 @@ export function createPatientApi(client: AxiosInstance): PatientGateway {
           phone: draft.phone.trim() || null,
           address: draft.address.trim() || null,
           ...(draft.userId ? { userId: pathId(draft.userId) } : {}),
+          ...(options?.acknowledgeDuplicate
+            ? { acknowledgeDuplicate: true }
+            : {}),
         }
 
         const response = value

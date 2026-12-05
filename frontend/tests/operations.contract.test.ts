@@ -335,12 +335,37 @@ describe('D13 candidate Dashboard and notifications contract — mocked transpor
     expect(client.get).not.toHaveBeenCalled()
     expect(client.patch).not.toHaveBeenCalled()
   })
-  it('defines only administrative notification labels', () => {
+  it('defines only administrative and payment-received notification labels', () => {
     expect(Object.keys(notificationLabels)).toEqual([
       'APPOINTMENT_CREATED',
       'APPOINTMENT_RESCHEDULED',
       'APPOINTMENT_CANCELLED',
       'APPOINTMENT_CONFIRMED',
+      'PAYMENT_RECEIVED',
     ])
+  })
+  it('decodes PAYMENT_RECEIVED alongside existing appointment notifications and preserves unreadCount', () => {
+    const paymentNotification = {
+      ...item,
+      id: '9007199254740996',
+      eventType: 'PAYMENT_RECEIVED',
+      title: 'Deposit received',
+      readAt: null,
+    }
+    const decoded = decodeNotificationPage(
+      {
+        ...page,
+        items: [paymentNotification, item],
+        totalElements: 2,
+        totalPages: 1,
+        unreadCount: 2,
+      },
+      0,
+    )
+    expect(decoded.items.map((entry) => entry.eventType)).toEqual([
+      'PAYMENT_RECEIVED',
+      'APPOINTMENT_CREATED',
+    ])
+    expect(decoded.unreadCount).toBe(2)
   })
 })

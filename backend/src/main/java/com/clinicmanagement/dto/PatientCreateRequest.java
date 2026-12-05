@@ -16,13 +16,28 @@ public record PatientCreateRequest(
         Sex sex,
         @Size(max = 24) String phone,
         @Size(max = 255) String address,
-        Boolean isActive
+        Boolean isActive,
+        Boolean acknowledgeDuplicate
 ) {
+    public PatientCreateRequest(
+            Long userId,
+            String patientCode,
+            String fullName,
+            LocalDate dateOfBirth,
+            Sex sex,
+            String phone,
+            String address,
+            Boolean isActive
+    ) {
+        this(userId, patientCode, fullName, dateOfBirth, sex, phone, address, isActive, Boolean.FALSE);
+    }
+
     public PatientCreateRequest {
         patientCode = CatalogValues.optionalText(CatalogValues.code(patientCode));
         fullName = CatalogValues.trim(fullName);
         phone = CatalogValues.optionalText(phone);
         address = CatalogValues.optionalText(address);
         isActive = isActive == null ? Boolean.TRUE : isActive;
+        acknowledgeDuplicate = Boolean.TRUE.equals(acknowledgeDuplicate);
     }
 }

@@ -42,6 +42,11 @@ public class AppointmentService {
     private final AuditLogService auditLogs;
     @PersistenceContext
     private final EntityManager entityManager;
+    private final com.clinicmanagement.config.CheckoutConfiguration checkout;
+    private final HoldExpirationService holds;
+    private final java.time.Clock clock;
+    private final FinancialService financial;
+    private final org.springframework.transaction.support.TransactionTemplate bookingTransaction;
     private final SecureRandom random = new SecureRandom();
 
     public AppointmentService(AppointmentRepository appointmentRepository,
@@ -50,7 +55,7 @@ public class AppointmentService {
                               PatientRepository patientRepository,
                               UserRepository userRepository,
                               EntityManager entityManager, NotificationService notifications,
-                              AuditLogService auditLogs) {
+                              AuditLogService auditLogs, com.clinicmanagement.config.CheckoutConfiguration checkout, HoldExpirationService holds, java.time.Clock clock, org.springframework.transaction.PlatformTransactionManager tm,FinancialService financial) {
         this.appointmentRepository = appointmentRepository;
         this.scheduleRepository = scheduleRepository;
         this.doctorRepository = doctorRepository;
@@ -59,12 +64,23 @@ public class AppointmentService {
         this.entityManager = entityManager;
         this.notifications = notifications;
         this.auditLogs = auditLogs;
+        this.checkout=checkout; this.holds=holds; this.clock=clock;
+        this.financial=financial;
+        bookingTransaction=new org.springframework.transaction.support.TransactionTemplate(tm);
+        bookingTransaction.setIsolationLevel(org.springframework.transaction.TransactionDefinition.ISOLATION_READ_COMMITTED);
     }
 
     // The idempotency re-check after the doctor lock must see the preceding booking's commit.
-    @Transactional(isolation = Isolation.READ_COMMITTED)
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.NOT_SUPPORTED)
     @PreAuthorize("hasAnyRole('RECEPTIONIST', 'PATIENT')")
     public AppointmentBookingResult bookAppointment(AuthenticatedUser actor, AppointmentBookRequest request) {
+        if(request==null) throw new ManagementException(HttpStatus.BAD_REQUEST,"VALIDATION_FAILED","Request body is required.");
+        if(checkout.enabled()) return bookingTransaction.execute(status -> authorizedLegacyReplay(actor,request));
+        if(request.startAt()!=null) holds.expireSlot(parsePositiveLong(request.scheduleId(),"Schedule ID must be a positive integer."),request.startAt());
+        return bookingTransaction.execute(status -> bookLegacy(actor,request));
+    }
+
+    private AppointmentBookingResult bookLegacy(AuthenticatedUser actor, AppointmentBookRequest request) {
         if (request == null) {
             throw new ManagementException(HttpStatus.BAD_REQUEST, "VALIDATION_FAILED", "Request body is required.");
         }
@@ -114,6 +130,17 @@ public class AppointmentService {
         DoctorSchedule schedule = scheduleRepository.findById(scheduleId)
                 .orElseThrow(ManagementException::missing);
 
+        // Validate the refreshed schedule only after preceding slot/schedule writers commit.
+        lockAppointmentParents(targetPatient.getId(), schedule.getDoctor().getId(), actor.id());
+        if (actor.role() == Role.PATIENT && (targetPatient.getUser() == null
+                || !actor.id().equals(targetPatient.getUser().getId()))) {
+            throw ManagementException.missing();
+        }
+        if (!targetPatient.isActive()) {
+            throw new ManagementException(HttpStatus.CONFLICT, "PATIENT_INACTIVE", "Patient profile is inactive.");
+        }
+        entityManager.refresh(schedule);
+
         if (schedule.getStatus() != ScheduleStatus.ACTIVE) {
             throw new ManagementException(HttpStatus.CONFLICT, "SCHEDULE_BLOCKED", "Doctor schedule is blocked and cannot accept appointments.");
         }
@@ -142,7 +169,7 @@ public class AppointmentService {
 
         String computedFingerprint = computeFingerprint(targetPatient.getId(), doctor.getId(), schedule.getId(), startAt, calculatedEndAt, reason);
 
-        // Check idempotency before acquiring lock
+        // Check idempotency against the committed booking under the doctor lock.
         Optional<Appointment> existingOpt = appointmentRepository.findByCreatedByIdAndRequestKey(actor.id(), requestKey);
         if (existingOpt.isPresent()) {
             Appointment existing = existingOpt.get();
@@ -152,9 +179,6 @@ public class AppointmentService {
                 throw new ManagementException(HttpStatus.CONFLICT, "IDEMPOTENCY_CONFLICT", "Request key has already been used with a different booking request.");
             }
         }
-
-        // Lock parent doctor to serialize bookings and schedule patches
-        doctorRepository.findLocked(doctor.getId()).orElseThrow(ManagementException::missing);
 
         // Re-check idempotency under lock
         existingOpt = appointmentRepository.findByCreatedByIdAndRequestKey(actor.id(), requestKey);
@@ -288,7 +312,7 @@ public class AppointmentService {
         return AppointmentResponse.from(appointment);
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     @PreAuthorize("hasAnyRole('RECEPTIONIST', 'PATIENT')")
     public AppointmentResponse rescheduleAppointment(AuthenticatedUser actor, Long appointmentId, AppointmentRescheduleRequest request) {
         if (request == null) {
@@ -300,7 +324,7 @@ public class AppointmentService {
         if (startAt == null) {
             throw new ManagementException(HttpStatus.BAD_REQUEST, "VALIDATION_FAILED", "Start time is required.");
         }
-        if (!startAt.isAfter(Instant.now())) {
+        if (!startAt.isAfter(clock.instant())) {
             throw new ManagementException(HttpStatus.BAD_REQUEST, "VALIDATION_FAILED", "Appointment start time must be in the future.");
         }
 
@@ -310,12 +334,16 @@ public class AppointmentService {
 
         Appointment appointment = appointmentRepository.findById(appointmentId)
                 .orElseThrow(ManagementException::missing);
+        lockAppointmentParents(appointment.getPatient().getId(), appointment.getDoctor().getId(), actor.id());
+        // findById reuses the managed entity; refresh before all validations and no-op returns.
+        entityManager.refresh(appointment);
 
         if (actor.role() == Role.PATIENT) {
-            Patient actorPatient = patientRepository.findByUserId(actor.id())
-                    .orElseThrow(() -> new ManagementException(HttpStatus.NOT_FOUND, "RESOURCE_NOT_FOUND", "No linked patient profile found for patient user."));
-            if (appointment.getPatient().getUser() == null || !appointment.getPatient().getUser().getId().equals(actor.id())) {
-                throw ManagementException.missing();
+            if (appointment.isServiceBooking()) {
+                if (!actor.id().equals(appointment.getFinancialOwnerUserId())) throw ManagementException.missing();
+            } else {
+                patientRepository.findByUserId(actor.id()).orElseThrow(ManagementException::missing);
+                if (appointment.getPatient().getUser() == null || !appointment.getPatient().getUser().getId().equals(actor.id())) throw ManagementException.missing();
             }
             if (!appointment.getPatient().isActive()) {
                 throw new ManagementException(HttpStatus.CONFLICT, "PATIENT_INACTIVE", "Patient profile is inactive.");
@@ -327,23 +355,29 @@ public class AppointmentService {
                     "Appointment version mismatch. Expected: " + request.expectedVersion() + ", actual: " + appointment.getVersion());
         }
 
+        if(appointment.isServiceBooking() && (clock.instant().isAfter(appointment.getRefundAnchorStartAt().minusSeconds(7200)) || startAt.isBefore(clock.instant().plusSeconds(7200))))
+            throw ManagementException.conflict("INVALID_STATE_TRANSITION","Rescheduling requires at least two hours before the refund anchor and new slot.");
+        requireNoPaymentHold(appointment);
         if (appointment.getStatus() != AppointmentStatus.PENDING && appointment.getStatus() != AppointmentStatus.CONFIRMED) {
             throw new ManagementException(HttpStatus.CONFLICT, "INVALID_STATE_TRANSITION",
                     "Only PENDING or CONFIRMED appointments can be rescheduled. Current status: " + appointment.getStatus());
         }
 
-        if (!appointment.getStartAt().isAfter(Instant.now())) {
+        if (!appointment.getStartAt().isAfter(clock.instant())) {
             throw new ManagementException(HttpStatus.CONFLICT, "INVALID_STATE_TRANSITION",
                     "Cannot reschedule an appointment that has already started or passed.");
         }
 
         DoctorSchedule targetSchedule = scheduleRepository.findById(newScheduleId)
                 .orElseThrow(ManagementException::missing);
+        entityManager.refresh(targetSchedule);
 
         if (!targetSchedule.getDoctor().getId().equals(appointment.getDoctor().getId())) {
             throw new ManagementException(HttpStatus.BAD_REQUEST, "VALIDATION_FAILED", "Rescheduled slot must belong to the same doctor.");
         }
 
+        if(appointment.isServiceBooking() && targetSchedule.getSlotMinutes()!=appointment.getSlotMinutesSnapshot())
+            throw ManagementException.conflict("SERVICE_DURATION_MISMATCH","Schedule must preserve the snapshotted duration.");
         if (targetSchedule.getStatus() != ScheduleStatus.ACTIVE) {
             throw new ManagementException(HttpStatus.CONFLICT, "SCHEDULE_BLOCKED", "Doctor schedule is blocked and cannot accept appointments.");
         }
@@ -369,27 +403,7 @@ public class AppointmentService {
             throw new ManagementException(HttpStatus.BAD_REQUEST, "VALIDATION_FAILED", "Appointment start time must align with the schedule slot grid.");
         }
 
-        // Lock parent doctor to serialize bookings, schedule patches, and reschedules
-        doctorRepository.findLocked(doctor.getId()).orElseThrow(ManagementException::missing);
-
-        // Re-verify under lock
-        Appointment freshAppointment = appointmentRepository.findById(appointmentId)
-                .orElseThrow(ManagementException::missing);
-
-        if (!freshAppointment.getVersion().equals(request.expectedVersion())) {
-            throw new ManagementException(HttpStatus.CONFLICT, "VERSION_CONFLICT",
-                    "Appointment version mismatch. Expected: " + request.expectedVersion() + ", actual: " + freshAppointment.getVersion());
-        }
-
-        if (freshAppointment.getStatus() != AppointmentStatus.PENDING && freshAppointment.getStatus() != AppointmentStatus.CONFIRMED) {
-            throw new ManagementException(HttpStatus.CONFLICT, "INVALID_STATE_TRANSITION",
-                    "Only PENDING or CONFIRMED appointments can be rescheduled.");
-        }
-
-        if (!freshAppointment.getStartAt().isAfter(Instant.now())) {
-            throw new ManagementException(HttpStatus.CONFLICT, "INVALID_STATE_TRANSITION",
-                    "Cannot reschedule an appointment that has already started or passed.");
-        }
+        Appointment freshAppointment = appointment;
 
         DoctorSchedule freshSchedule = scheduleRepository.findById(targetSchedule.getId())
                 .orElseThrow(ManagementException::missing);
@@ -413,6 +427,7 @@ public class AppointmentService {
         }
         User previousDoctor = freshAppointment.getDoctor().getUser();
         freshAppointment.reschedule(actorUser, freshSchedule, startAt, calculatedEndAt);
+        if(freshAppointment.isServiceBooking()) freshAppointment.preserveRefundAnchor(startAt,clock.instant());
 
         try {
             Appointment saved = appointmentRepository.saveAndFlush(freshAppointment);
@@ -433,7 +448,7 @@ public class AppointmentService {
         }
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     @PreAuthorize("hasAnyRole('RECEPTIONIST', 'PATIENT')")
     public AppointmentResponse cancelAppointment(AuthenticatedUser actor, Long appointmentId, AppointmentCancelRequest request) {
         if (request == null) {
@@ -454,8 +469,12 @@ public class AppointmentService {
 
         Appointment appointment = appointmentRepository.findById(appointmentId)
                 .orElseThrow(ManagementException::missing);
+        if(appointment.isServiceBooking()) return financial.cancel(actor,appointmentId,request);
+        lockAppointmentParents(appointment.getPatient().getId(), appointment.getDoctor().getId(), actor.id());
+        entityManager.refresh(appointment);
 
         if (actor.role() == Role.PATIENT) {
+            if(appointment.isServiceBooking() && !actor.id().equals(appointment.getFinancialOwnerUserId())) throw ManagementException.missing();
             Patient actorPatient = patientRepository.findByUserId(actor.id())
                     .orElseThrow(() -> new ManagementException(HttpStatus.NOT_FOUND, "RESOURCE_NOT_FOUND", "No linked patient profile found for patient user."));
             if (appointment.getPatient().getUser() == null || !appointment.getPatient().getUser().getId().equals(actor.id())) {
@@ -475,7 +494,7 @@ public class AppointmentService {
             throw new ManagementException(HttpStatus.CONFLICT, "INVALID_STATE_TRANSITION", "Appointment is already cancelled.");
         }
 
-        if (appointment.getStatus() != AppointmentStatus.PENDING && appointment.getStatus() != AppointmentStatus.CONFIRMED) {
+        if (appointment.getStatus() != AppointmentStatus.AWAITING_PAYMENT && appointment.getStatus() != AppointmentStatus.PENDING && appointment.getStatus() != AppointmentStatus.CONFIRMED) {
             throw new ManagementException(HttpStatus.CONFLICT, "INVALID_STATE_TRANSITION",
                     "Only PENDING or CONFIRMED appointments can be cancelled. Current status: " + appointment.getStatus());
         }
@@ -485,35 +504,13 @@ public class AppointmentService {
                     "Cannot cancel an appointment that has already started or passed.");
         }
 
-        // Lock parent doctor to serialize
-        doctorRepository.findLocked(appointment.getDoctor().getId()).orElseThrow(ManagementException::missing);
-
-        Appointment freshAppointment = appointmentRepository.findById(appointmentId)
-                .orElseThrow(ManagementException::missing);
-
-        if (!freshAppointment.getVersion().equals(request.expectedVersion())) {
-            throw new ManagementException(HttpStatus.CONFLICT, "VERSION_CONFLICT",
-                    "Appointment version mismatch. Expected: " + request.expectedVersion() + ", actual: " + freshAppointment.getVersion());
-        }
-
-        if (freshAppointment.getStatus() == AppointmentStatus.CANCELLED) {
-            throw new ManagementException(HttpStatus.CONFLICT, "INVALID_STATE_TRANSITION", "Appointment is already cancelled.");
-        }
-
-        if (freshAppointment.getStatus() != AppointmentStatus.PENDING && freshAppointment.getStatus() != AppointmentStatus.CONFIRMED) {
-            throw new ManagementException(HttpStatus.CONFLICT, "INVALID_STATE_TRANSITION",
-                    "Only PENDING or CONFIRMED appointments can be cancelled.");
-        }
-
-        if (!freshAppointment.getStartAt().isAfter(Instant.now())) {
-            throw new ManagementException(HttpStatus.CONFLICT, "INVALID_STATE_TRANSITION",
-                    "Cannot cancel an appointment that has already started or passed.");
-        }
+        Appointment freshAppointment = appointment;
 
         User actorUser = userRepository.findById(actor.id())
                 .orElseThrow(() -> new ManagementException(HttpStatus.NOT_FOUND, "RESOURCE_NOT_FOUND", "User not found."));
 
-        freshAppointment.cancel(actorUser, reason);
+        if(freshAppointment.isServiceBooking()) freshAppointment.cancelCheckout(actorUser,reason,clock.instant());
+        else freshAppointment.cancel(actorUser, reason);
         try {
             Appointment saved = appointmentRepository.saveAndFlush(freshAppointment);
             notifications.appointmentChanged(saved, NotificationType.APPOINTMENT_CANCELLED, null);
@@ -527,7 +524,7 @@ public class AppointmentService {
         }
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     @PreAuthorize("hasRole('RECEPTIONIST')")
     public AppointmentResponse confirmAppointment(AuthenticatedUser actor, Long appointmentId, AppointmentTransitionRequest request) {
         if (request == null) {
@@ -540,7 +537,7 @@ public class AppointmentService {
         Appointment appointment = appointmentRepository.findById(appointmentId)
                 .orElseThrow(ManagementException::missing);
 
-        doctorRepository.findLocked(appointment.getDoctor().getId()).orElseThrow(ManagementException::missing);
+        lockAppointmentParents(appointment.getPatient().getId(), appointment.getDoctor().getId(), actor.id());
         entityManager.refresh(appointment);
         Appointment fresh = appointment;
 
@@ -549,12 +546,13 @@ public class AppointmentService {
                     "Appointment version mismatch. Expected: " + request.expectedVersion() + ", actual: " + fresh.getVersion());
         }
 
+        requireNoPaymentHold(fresh);
         if (fresh.getStatus() != AppointmentStatus.PENDING) {
             throw new ManagementException(HttpStatus.CONFLICT, "INVALID_STATE_TRANSITION",
                     "Only PENDING appointments can be confirmed. Current status: " + fresh.getStatus());
         }
 
-        if (!fresh.getStartAt().isAfter(Instant.now())) {
+        if (!fresh.getStartAt().isAfter(clock.instant())) {
             throw new ManagementException(HttpStatus.CONFLICT, "INVALID_STATE_TRANSITION",
                     "Cannot confirm an appointment that has already started or passed.");
         }
@@ -562,7 +560,7 @@ public class AppointmentService {
         User actorUser = userRepository.findById(actor.id())
                 .orElseThrow(() -> new ManagementException(HttpStatus.NOT_FOUND, "RESOURCE_NOT_FOUND", "User not found."));
 
-        fresh.confirm(actorUser);
+        fresh.confirm(actorUser,clock.instant());
 
         try {
             Appointment saved = appointmentRepository.saveAndFlush(fresh);
@@ -577,7 +575,7 @@ public class AppointmentService {
         }
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     @PreAuthorize("hasRole('RECEPTIONIST')")
     public AppointmentResponse checkInAppointment(AuthenticatedUser actor, Long appointmentId, AppointmentTransitionRequest request) {
         if (request == null) {
@@ -590,7 +588,7 @@ public class AppointmentService {
         Appointment appointment = appointmentRepository.findById(appointmentId)
                 .orElseThrow(ManagementException::missing);
 
-        doctorRepository.findLocked(appointment.getDoctor().getId()).orElseThrow(ManagementException::missing);
+        lockAppointmentParents(appointment.getPatient().getId(), appointment.getDoctor().getId(), actor.id());
         entityManager.refresh(appointment);
         Appointment fresh = appointment;
 
@@ -613,12 +611,13 @@ public class AppointmentService {
                     "Cannot check in an appointment with status: PENDING. Appointment must be CONFIRMED first.");
         }
 
+        requireNoPaymentHold(fresh);
         if (fresh.getStatus() != AppointmentStatus.CONFIRMED) {
             throw new ManagementException(HttpStatus.CONFLICT, "INVALID_STATE_TRANSITION",
                     "Only CONFIRMED appointments can be checked in. Current status: " + fresh.getStatus());
         }
 
-        Instant freshNow = Instant.now();
+        Instant freshNow = clock.instant();
         LocalDate freshTodayVn = freshNow.atZone(ZONE_VN).toLocalDate();
         LocalDate freshAppointmentDateVn = fresh.getStartAt().atZone(ZONE_VN).toLocalDate();
 
@@ -635,7 +634,7 @@ public class AppointmentService {
         User actorUser = userRepository.findById(actor.id())
                 .orElseThrow(() -> new ManagementException(HttpStatus.NOT_FOUND, "RESOURCE_NOT_FOUND", "User not found."));
 
-        fresh.checkIn(actorUser);
+        fresh.checkIn(actorUser,clock.instant());
 
         try {
             Appointment saved = appointmentRepository.saveAndFlush(fresh);
@@ -649,7 +648,7 @@ public class AppointmentService {
         }
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     @PreAuthorize("hasRole('RECEPTIONIST')")
     public AppointmentResponse markNoShow(AuthenticatedUser actor, Long appointmentId, AppointmentTransitionRequest request) {
         if (request == null) {
@@ -662,7 +661,7 @@ public class AppointmentService {
         Appointment appointment = appointmentRepository.findById(appointmentId)
                 .orElseThrow(ManagementException::missing);
 
-        doctorRepository.findLocked(appointment.getDoctor().getId()).orElseThrow(ManagementException::missing);
+        lockAppointmentParents(appointment.getPatient().getId(), appointment.getDoctor().getId(), actor.id());
         entityManager.refresh(appointment);
         Appointment fresh = appointment;
 
@@ -671,6 +670,7 @@ public class AppointmentService {
                     "Appointment version mismatch. Expected: " + request.expectedVersion() + ", actual: " + fresh.getVersion());
         }
 
+        requireNoPaymentHold(fresh);
         if (fresh.getStatus() == AppointmentStatus.NO_SHOW) {
             throw new ManagementException(HttpStatus.CONFLICT, "INVALID_STATE_TRANSITION", "Appointment is already marked as NO_SHOW.");
         }
@@ -680,7 +680,7 @@ public class AppointmentService {
                     "Only CONFIRMED appointments can be marked as NO_SHOW. Current status: " + fresh.getStatus());
         }
 
-        if (!Instant.now().isAfter(fresh.getEndAt())) {
+        if (!clock.instant().isAfter(fresh.getEndAt())) {
             throw new ManagementException(HttpStatus.CONFLICT, "INVALID_STATE_TRANSITION",
                     "Cannot mark appointment as NO_SHOW before the appointment slot has ended.");
         }
@@ -688,7 +688,7 @@ public class AppointmentService {
         User actorUser = userRepository.findById(actor.id())
                 .orElseThrow(() -> new ManagementException(HttpStatus.NOT_FOUND, "RESOURCE_NOT_FOUND", "User not found."));
 
-        fresh.markNoShow(actorUser);
+        fresh.markNoShow(actorUser,clock.instant());
 
         try {
             Appointment saved = appointmentRepository.saveAndFlush(fresh);
@@ -699,6 +699,29 @@ public class AppointmentService {
             return AppointmentResponse.from(saved);
         } catch (org.springframework.orm.ObjectOptimisticLockingFailureException | jakarta.persistence.OptimisticLockException ex) {
             throw new ManagementException(HttpStatus.CONFLICT, "VERSION_CONFLICT", "Appointment has been modified by another concurrent transaction.");
+        }
+    }
+
+    private void lockAppointmentParents(Long patientId, Long doctorId,Long actorId) {
+        AppointmentParentLocks.lock(entityManager,patientRepository,userRepository,doctorRepository,patientId,doctorId,actorId);
+    }
+
+    private AppointmentBookingResult authorizedLegacyReplay(AuthenticatedUser actor,AppointmentBookRequest r) {
+        String key=r.requestKey()==null?"":r.requestKey().trim();
+        var a=appointmentRepository.findByCreatedByIdAndRequestKey(actor.id(),key).orElse(null);
+        if(a==null || a.isServiceBooking()) throw ManagementException.conflict("BOOKING_FLOW_CHANGED","New bookings must use appointment-checkouts.");
+        if(actor.role()==Role.PATIENT && (r.hasPatientId() || a.getPatient().getUser()==null || !actor.id().equals(a.getPatient().getUser().getId()))) throw ManagementException.missing();
+        if(actor.role()==Role.RECEPTIONIST && (!r.hasPatientId() || !a.getPatient().getId().equals(parsePositiveLong(r.patientId(),"Invalid patient ID."))))
+            throw ManagementException.conflict("IDEMPOTENCY_CONFLICT","Request key was used with different booking data.");
+        var schedule=scheduleRepository.findById(parsePositiveLong(r.scheduleId(),"Invalid schedule ID.")).orElseThrow(ManagementException::missing);
+        String hash=computeFingerprint(a.getPatient().getId(),schedule.getDoctor().getId(),schedule.getId(),r.startAt(),r.startAt().plusSeconds(schedule.getSlotMinutes()*60L),r.reason());
+        if(!hash.equals(a.getRequestFingerprint())) throw ManagementException.conflict("IDEMPOTENCY_CONFLICT","Request key was used with different booking data.");
+        return new AppointmentBookingResult(AppointmentResponse.from(a),true);
+    }
+    private void requireNoPaymentHold(Appointment a) {
+        if(a.getStatus()==AppointmentStatus.AWAITING_PAYMENT) {
+            boolean expired=!clock.instant().isBefore(a.getHoldExpiresAt());
+            throw ManagementException.conflict(expired?"PAYMENT_HOLD_EXPIRED":"PAYMENT_REQUIRED",expired?"Payment hold has expired.":"Payment is required before this transition.");
         }
     }
 
@@ -719,6 +742,10 @@ public class AppointmentService {
 
     private String computeFingerprint(Long patientId, Long doctorId, Long scheduleId, Instant startAt, Instant endAt, String reason) {
         String canonical = patientId + ":" + doctorId + ":" + scheduleId + ":" + startAt.toString() + ":" + endAt.toString() + ":" + (reason == null ? "" : reason.trim());
+        return fingerprint(canonical);
+    }
+
+    static String fingerprint(String canonical) {
         try {
             MessageDigest md = MessageDigest.getInstance("SHA-256");
             byte[] digest = md.digest(canonical.getBytes(StandardCharsets.UTF_8));

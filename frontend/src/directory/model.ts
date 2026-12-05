@@ -135,9 +135,17 @@ const conflicts: Record<
     null,
     'Chuyên khoa còn bác sĩ đang hoạt động. Hãy ngừng hoạt động các hồ sơ đó trước.',
   ],
+  SPECIALTY_HAS_ACTIVE_SERVICES: [
+    null,
+    'Chuyên khoa còn dịch vụ khám đang hoạt động. Hãy ngừng hoạt động các dịch vụ đó trước.',
+  ],
   SPECIALTY_CONFLICT: [
     null,
     'Chuyên khoa xung đột với dữ liệu hiện có. Vui lòng kiểm tra mã và tên.',
+  ],
+  DOCTOR_HAS_ACTIVE_APPOINTMENTS: [
+    null,
+    'Bác sĩ còn lịch khám cần xử lý. Vui lòng xử lý các lịch khám trước khi ngừng hoạt động, rồi thử lại.',
   ],
   DOCTOR_CONFLICT: [
     null,

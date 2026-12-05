@@ -306,12 +306,30 @@ export function createDirectoryMock({ latency = 160 } = {}): DirectoryGateway {
         (value) => value.id === id,
       )
       if (!item) throw new DirectoryError('NOT_FOUND', 404)
+      // DEV-only fixture for specialty deactivation blocked by active medical services.
+      if (
+        kind === 'specialties' &&
+        item.active &&
+        !active &&
+        typeof window !== 'undefined' &&
+        window.__directoryMockBlockedSpecialtyServices === id
+      )
+        throw new DirectoryError('SPECIALTY_HAS_ACTIVE_SERVICES', 409)
       if (
         kind === 'specialties' &&
         !active &&
         doctors.some((value) => value.specialtyId === id && value.active)
       )
         throw new DirectoryError('SPECIALTY_HAS_ACTIVE_DOCTORS', 409)
+      // DEV-only fixture for the doctor deactivation conflict; no clinical data.
+      if (
+        kind === 'doctors' &&
+        item.active &&
+        !active &&
+        typeof window !== 'undefined' &&
+        window.__directoryMockBlockedDoctor === id
+      )
+        throw new DirectoryError('DOCTOR_HAS_ACTIVE_APPOINTMENTS', 409)
       if (kind === 'doctors' && active) {
         const doctor = item as Doctor
         if (
@@ -325,6 +343,8 @@ export function createDirectoryMock({ latency = 160 } = {}): DirectoryGateway {
 }
 declare global {
   interface Window {
+    __directoryMockBlockedDoctor?: string
+    __directoryMockBlockedSpecialtyServices?: string
     __directoryMockFault?: 0 | 400 | 401 | 403 | 409 | 500
     __directoryMockGate?: { wait: Promise<void>; calls: number }
   }

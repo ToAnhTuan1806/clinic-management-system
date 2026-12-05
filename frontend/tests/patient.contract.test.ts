@@ -5,6 +5,7 @@ import {
   patientCodeRule,
   patientDobRule,
   patientFullNameRule,
+  patientMessage,
   patientPhoneRule,
   validId,
   validatePatient,
@@ -369,5 +370,132 @@ describe('Patient API — HTTP Endpoints & Problem Details', () => {
       status: 409,
       fields: { patientCode: 'Mã bệnh nhân đã tồn tại trong hệ thống.' },
     })
+  })
+
+  it('handles 409 POSSIBLE_DUPLICATE_PATIENT without field errors or PII and supports acknowledgeDuplicate', async () => {
+    login('RECEPTIONIST')
+    const { client, seen } = mockClient((config) => {
+      const payload =
+        typeof config.data === 'string' ? JSON.parse(config.data) : config.data
+      if (!payload.acknowledgeDuplicate) {
+        return {
+          status: 409,
+          body: {
+            type: 'about:blank',
+            title: 'Conflict',
+            status: 409,
+            detail:
+              'A patient record with matching identifying details already exists. Review the details or confirm to continue.',
+            instance: '/api/v1/patients',
+            code: 'POSSIBLE_DUPLICATE_PATIENT',
+          },
+        }
+      }
+      return {
+        status: 201,
+        body: {
+          data: {
+            ...samplePatient,
+            id: '42',
+            patientCode: payload.patientCode,
+            fullName: payload.fullName,
+            phone: payload.phone,
+          },
+        },
+      }
+    })
+
+    const api = createPatientApi(client)
+    const draft = {
+      patientCode: 'BN009',
+      fullName: 'Nguyễn Văn An',
+      dateOfBirth: '1990-05-15',
+      sex: 'MALE' as const,
+      phone: '0912-345-678',
+      address: 'Địa chỉ mới',
+      userId: '10',
+    }
+
+    let caught: unknown
+    try {
+      await api.savePatient(undefined, draft, signal())
+    } catch (error) {
+      caught = error
+    }
+    expect(caught).toMatchObject({
+      code: 'POSSIBLE_DUPLICATE_PATIENT',
+      status: 409,
+      fields: {},
+    })
+    const uiMessage = patientMessage(caught)
+    expect(uiMessage).toContain('trùng khớp')
+    expect(uiMessage).not.toContain('Nguyễn Văn An')
+    expect(uiMessage).not.toContain('0912')
+
+    // Initial request must NOT include acknowledgeDuplicate
+    const firstPayload = JSON.parse(String(seen[0].data))
+    expect(firstPayload).not.toHaveProperty('acknowledgeDuplicate')
+
+    // Confirmed request sends exact same payload plus acknowledgeDuplicate: true
+    const saved = await api.savePatient(undefined, draft, signal(), {
+      acknowledgeDuplicate: true,
+    })
+    const secondPayload = JSON.parse(String(seen[1].data))
+    expect(secondPayload).toEqual({
+      ...firstPayload,
+      acknowledgeDuplicate: true,
+    })
+    expect(saved.patientCode).toBe('BN009')
+  })
+
+  it('sends acknowledgeDuplicate=true on PATCH confirmation and preserves session-version guard', async () => {
+    login('ADMIN')
+    const { client, seen } = mockClient((config) => {
+      const payload =
+        typeof config.data === 'string' ? JSON.parse(config.data) : config.data
+      expect(config.method).toBe('patch')
+      expect(config.url).toBe('/api/v1/patients/1')
+      expect(payload.acknowledgeDuplicate).toBe(true)
+      return { status: 200, body: { data: samplePatient } }
+    })
+
+    const api = createPatientApi(client)
+    const updated = await api.savePatient(
+      '1',
+      {
+        patientCode: 'BN001',
+        fullName: 'Nguyễn Văn An',
+        dateOfBirth: '1990-05-15',
+        sex: 'MALE',
+        phone: '0912345678',
+        address: '123 Phố Huế, Hà Nội',
+      },
+      signal(),
+      { acknowledgeDuplicate: true },
+    )
+    expect(seen).toHaveLength(1)
+    expect(updated.id).toBe('9223372036854775807')
+
+    // Stale session change while in flight aborts safely
+    const { client: delayedClient } = mockClient(async () => {
+      clearSession()
+      return { status: 201, body: { data: samplePatient } }
+    })
+    const delayedApi = createPatientApi(delayedClient)
+    await expect(
+      delayedApi.savePatient(
+        undefined,
+        {
+          patientCode: 'BN010',
+          fullName: 'Nguyễn Văn An',
+          dateOfBirth: '1990-05-15',
+          sex: 'MALE',
+          phone: '0912345678',
+          address: '',
+        },
+        signal(),
+        { acknowledgeDuplicate: true },
+      ),
+    ).rejects.toMatchObject({ name: 'AbortError' })
   })
 })

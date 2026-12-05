@@ -320,6 +320,12 @@ export default function ReceptionDesk() {
   // Helper: Status badge
   const renderStatusBadge = (status: AppointmentStatus) => {
     switch (status) {
+      case 'AWAITING_PAYMENT':
+        return (
+          <Badge className="bg-orange-500/10 text-orange-700 dark:text-orange-300 border-orange-500/30">
+            {appointmentStatusLabels.AWAITING_PAYMENT}
+          </Badge>
+        )
       case 'CONFIRMED':
         return (
           <Badge className="bg-sky-500/10 text-sky-700 dark:text-sky-300 border-sky-500/30">

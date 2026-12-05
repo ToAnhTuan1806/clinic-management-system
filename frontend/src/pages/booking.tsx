@@ -26,6 +26,8 @@ import {
   DialogDescription,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { isCheckoutEnabled } from '@/checkout/gateway'
+import { ServiceBookingWizard } from '@/components/checkout/service-booking-wizard'
 import { directoryGateway } from '@/directory/gateway'
 import type { Doctor } from '@/directory/model'
 import { scheduleGateway } from '@/schedule/gateway'
@@ -47,6 +49,13 @@ import {
 } from '@/booking/model'
 
 export default function BookingPage() {
+  if (isCheckoutEnabled) {
+    return <ServiceBookingWizard />
+  }
+  return <LegacyBookingPage />
+}
+
+function LegacyBookingPage() {
   const { user } = useAuth()
   const role = user?.role || 'PATIENT'
   const isReceptionist = role === 'RECEPTIONIST'

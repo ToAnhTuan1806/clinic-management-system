@@ -51,6 +51,8 @@ class MySqlStartupTest extends TestSecurityProperties {
             assertThat(result.getInt(1)).isEqualTo(1);
         }
         assertThat(flyway.validateWithResult().validationSuccessful).isTrue();
+        assertThat(flyway.info().applied()).hasSize(18);
+        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("18");
     }
 
     @Test
@@ -66,19 +68,26 @@ class MySqlStartupTest extends TestSecurityProperties {
     }
 
     @Test
-    void schemaMatchesUserEntityAndReviewedV1() throws Exception {
+    void schemaMatchesUserEntityAndReviewedV14() throws Exception {
+        assertUserSchema(dataSource);
+    }
+
+    static void assertUserSchema(DataSource dataSource) throws Exception {
         Map<String, String> columns = new HashMap<>();
+        Map<String, String> defaults = new HashMap<>();
         try (var connection = dataSource.getConnection();
              var statement = connection.createStatement();
              var result = statement.executeQuery("SELECT column_name, column_type, is_nullable, "
-                     + "COALESCE(collation_name, ''), COALESCE(datetime_precision, 0) "
+                     + "COALESCE(collation_name, ''), COALESCE(datetime_precision, 0), column_default "
                      + "FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'users'")) {
             while (result.next()) {
                 columns.put(result.getString(1), result.getString(2) + ":" + result.getString(3)
                         + ":" + result.getString(4) + ":" + result.getInt(5));
+                defaults.put(result.getString(1), result.getString(6));
             }
         }
-        assertThat(columns).hasSize(11);
+        assertThat(columns).containsOnlyKeys("id", "email", "password_hash", "full_name", "role", "status",
+                "auth_provider", "google_sub", "created_at", "updated_at", "last_login_at", "phone", "address");
         assertThat(columns.get("id")).isEqualTo("bigint:NO::0");
         assertThat(columns.get("email")).isEqualTo("varchar(254):NO:utf8mb4_bin:0");
         assertThat(columns.get("password_hash")).startsWith("varchar(255):NO:");
@@ -90,6 +99,10 @@ class MySqlStartupTest extends TestSecurityProperties {
         assertThat(columns.get("last_login_at")).isEqualTo("datetime(6):YES::6");
         assertThat(columns.get("phone")).startsWith("varchar(24):YES:");
         assertThat(columns.get("address")).startsWith("varchar(255):YES:");
+        assertThat(columns.get("auth_provider")).isEqualTo("varchar(16):NO:utf8mb4_0900_ai_ci:0");
+        assertThat(columns.get("google_sub")).isEqualTo("varchar(255):YES:utf8mb4_0900_ai_ci:0");
+        assertThat(defaults.remove("auth_provider")).isEqualTo("LOCAL");
+        assertThat(defaults.values()).containsOnlyNulls();
         try (var connection = dataSource.getConnection();
              var statement = connection.createStatement();
              var result = statement.executeQuery("SELECT constraint_name, constraint_type "
@@ -101,7 +114,9 @@ class MySqlStartupTest extends TestSecurityProperties {
             assertThat(constraints).containsEntry("PRIMARY", "PRIMARY KEY").containsEntry("uk_users_email", "UNIQUE")
                     .containsEntry("chk_users_email_canonical", "CHECK").containsEntry("chk_users_role", "CHECK")
                     .containsEntry("chk_users_status", "CHECK").containsEntry("chk_users_phone", "CHECK")
-                    .containsEntry("chk_users_address", "CHECK");
+                    .containsEntry("chk_users_address", "CHECK")
+                    .containsEntry("chk_users_auth_provider", "CHECK")
+                    .containsEntry("uk_users_google_sub", "UNIQUE");
         }
     }
 

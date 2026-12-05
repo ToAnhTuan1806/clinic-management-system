@@ -1,342 +1,489 @@
-# Thiết kế database sơ bộ — CL-D01-DB
+# Database Design — ClinicOS V1–V16
 
-Ngày: 2026-11-20 (Asia/Bangkok). Nhánh yêu cầu: `feature/quynh`.
-Trạng thái D02: **V1 users đã kiểm thử trên MySQL QA cô lập, READY FOR REVIEW**;
-chưa áp dụng trên Clinic dùng chung. Các bảng ngoài users vẫn PROPOSED.
-Kết quả và BE handoff mới nhất ở mục 13; các mục D01 giữ ngữ cảnh thiết kế ban đầu.
+## 1. Baseline và quy ước hiện hành
 
-## 1. Phạm vi và giả định cần review
+FIX-07A đối chiếu source `71b31d9b71bd3242a9aa7a09cdefd369ac6baa79`;
+FR-01–FR-14 có implementation trong phạm vi source, không chứng nhận hoàn tất mọi acceptance criteria.
+FR-03/FR-05 đã đóng các gap bằng FIX-07C/D như [FEATURE_SCOPE](../requirements/FEATURE_SCOPE.md);
+S4-03 bổ sung catalog Backend, không chứng nhận full FR-16 Frontend integration.
+SQL migrations là source of truth, Hibernate chỉ validate.
+S4-03 bổ sung FR-16 Backend catalog. Inventory dưới đây mô tả schema sau V16, không tuyên bố production đã migrate.
+Evidence D01/D02 giữ trong phụ lục lịch sử cuối tài liệu, không phải schema hiện tại.
+[ERD D01](../../database/erd.mmd) là bản đề xuất cũ, chưa đồng bộ V14; không dùng để tạo DDL.
 
-Thiết kế đúng 11 bảng: users, specialties, doctors, patients, doctor_schedules,
-appointments, medical_records, prescriptions, prescription_items, notifications,
-audit_logs. Không thiết kế thanh toán, giá dịch vụ, hóa đơn, QR hoặc tồn kho thuốc.
-Đơn thuốc và thông tin thuốc chỉ phục vụ mô phỏng, không có giá trị kê đơn hay cấp phát.
+MySQL 8.4, InnoDB; table default utf8mb4 / utf8mb4_0900_ai_ci. Column override nằm trong bảng.
+Mọi id PK là BIGINT signed NOT NULL AUTO_INCREMENT; FK cùng kiểu signed, DELETE/UPDATE RESTRICT.
+DATETIME(6) là UTC theo application/JDBC contract, không tự mang timezone; work_date là ngày
+Asia/Ho_Chi_Minh. `created_at`/`updated_at` do app cấp, không CURRENT_TIMESTAMP/ON UPDATE ngầm.
+Column NULL không ghi DEFAULT có implicit default NULL; NOT NULL không ghi DEFAULT phải được cấp
+(không tính AUTO_INCREMENT/generated). BOOLEAN là alias TINYINT(1).
+Danh sách constraint/index dưới đây là khai báo tường minh trong migrations; MySQL còn tạo
+supporting indexes cho FK nếu cần, không phải các business unique key mới.
 
-Giả định ban đầu: một phòng khám, một chuyên khoa chính/bác sĩ, một bác sĩ cho một
-lượt hẹn, tối đa một hồ sơ khám/lượt hẹn và một đơn thuốc mô phỏng/hồ sơ. Lịch làm việc
-là khoảng thời gian cụ thể, chưa có lịch lặp hay bảng slot. Một tài khoản có một role;
-đa vai trò, đa chuyên khoa, người giám hộ và chuyển bác sĩ khi đã khám cần thiết kế bổ sung.
-Không có tính năng bệnh nhân tự nhận liên kết với hồ sơ bằng email/điện thoại.
+## 2. Migration inventory
 
-## 2. Quy ước kiểu dữ liệu
+Không rename/repair/clean hoặc sửa migration đã áp dụng. Fresh V1→V16 và upgrade V13→V14→V15→V16
+được test bằng QA isolated schemas, không dùng H2 thay MySQL.
 
-- MySQL 8.4 (dòng MySQL 8), InnoDB, mặc định `utf8mb4/utf8mb4_0900_ai_ci`.
-- Mọi PK là `BIGINT` signed, `NOT NULL AUTO_INCREMENT`; mọi FK cùng kiểu signed BIGINT.
-  Không dùng INT/UUID làm PK. API nên serialize ID thành chuỗi để tránh mất chính xác
-  khi client JavaScript nhận BIGINT lớn.
-- Mặc định cột **NOT NULL**, ngoại lệ được liệt kê rõ. `created_at`, `updated_at`
-  là `DATETIME(6)` UTC do backend quản lý (bản ghi chỉ thêm có thể chỉ có created_at).
-  SQL/session/JDBC phải thống nhất UTC; UI hiển thị Asia/Ho_Chi_Minh. Khoảng lịch dùng
-  `[starts_at, ends_at)` để hai cuộc hẹn nối tiếp được phép.
-- `BOOLEAN` dùng ngữ nghĩa 0/1, CHECK miền giá trị sau review. Trạng thái dùng
-  VARCHAR + CHECK danh sách giá trị, không dùng ENUM để dễ tiến hóa migration.
-- Code chuẩn hóa trim/uppercase ASCII với collation `ascii_bin`; email trim/lowercase
-  theo chính sách đăng nhập đã thống nhất, dùng `utf8mb4_bin` để UNIQUE so sánh giá trị
-  canonical. `request_key` dùng `ascii_bin`, fingerprint là 64 ký tự hex.
-  Tên chuyên khoa UNIQUE theo collation mặc định: nhóm cần xác nhận cách phân biệt dấu.
-- FK `ON DELETE RESTRICT ON UPDATE RESTRICT`, kể cả FK nullable. Không cascade xóa
-  lịch sử khám. Dùng status/is_active để ngừng sử dụng; không tái sử dụng code/email
-  của bản ghi đã ngừng. Xóa/ẩn danh theo chính sách lưu giữ riêng, không qua CRUD thường.
+| Version | File SQL                                                                                                                                 |
+| ------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| V1      | [V1__create_users.sql](../../backend/src/main/resources/db/migration/V1__create_users.sql)                                               |
+| V2      | [V2__create_specialties_and_doctors.sql](../../backend/src/main/resources/db/migration/V2__create_specialties_and_doctors.sql)           |
+| V3      | [V3__create_patients_and_profile_fields.sql](../../backend/src/main/resources/db/migration/V3__create_patients_and_profile_fields.sql)   |
+| V4      | [V4__add_profile_contact_fields_to_users.sql](../../backend/src/main/resources/db/migration/V4__add_profile_contact_fields_to_users.sql) |
+| V5      | [V5__create_doctor_schedules.sql](../../backend/src/main/resources/db/migration/V5__create_doctor_schedules.sql)                         |
+| V6      | [V6__create_appointments.sql](../../backend/src/main/resources/db/migration/V6__create_appointments.sql)                                 |
+| V7      | [V7__appointment_lifecycle.sql](../../backend/src/main/resources/db/migration/V7__appointment_lifecycle.sql)                             |
+| V8      | [V8__appointment_reception_lifecycle.sql](../../backend/src/main/resources/db/migration/V8__appointment_reception_lifecycle.sql)         |
+| V9      | [V9__create_medical_records.sql](../../backend/src/main/resources/db/migration/V9__create_medical_records.sql)                           |
+| V10     | [V10__add_medical_record_release.sql](../../backend/src/main/resources/db/migration/V10__add_medical_record_release.sql)                 |
+| V11     | [V11__create_prescriptions.sql](../../backend/src/main/resources/db/migration/V11__create_prescriptions.sql)                             |
+| V12     | [V12__create_notifications.sql](../../backend/src/main/resources/db/migration/V12__create_notifications.sql)                             |
+| V13     | [V13__create_audit_logs.sql](../../backend/src/main/resources/db/migration/V13__create_audit_logs.sql)                                   |
+| V14     | [V14__add_google_oauth_to_users.sql](../../backend/src/main/resources/db/migration/V14__add_google_oauth_to_users.sql)                   |
+| V15 | [V15__create_medical_services.sql](../../backend/src/main/resources/db/migration/V15__create_medical_services.sql) |
 
-## 3. User, Doctor, Patient
+| V16 | [V16__appointment_checkout_metadata.sql](../../backend/src/main/resources/db/migration/V16__appointment_checkout_metadata.sql) |
 
-`users` lưu danh tính đăng nhập và quyền; `doctors` lưu thông tin nghiệp vụ bác sĩ,
-FK `user_id` bắt buộc + UNIQUE tạo quan hệ User 1 — 0..1 Doctor. Doctor bắt buộc
-liên kết user role DOCTOR. Tên hiển thị bác sĩ lấy từ users.full_name.
+## 3. Actual schema sau V16
 
-`patients` là hồ sơ bệnh nhân, không bắt buộc có login. FK `user_id` nullable + UNIQUE
-cho phép nhiều bệnh nhân chưa có tài khoản (MySQL UNIQUE cho phép nhiều NULL), nhưng
-một user liên kết tối đa một hồ sơ. Nếu liên kết, user phải có role PATIENT. Bệnh nhân
-vãng lai có user_id NULL; người tạo lịch có thể là lễ tân. `patients.full_name` là tên
-trong hồ sơ, không tự đổi khi user sửa tên hiển thị. Liên kết sau này phải xác minh danh
-tính, khóa user/patient và ghi audit; không dò ghép theo số điện thoại chung gia đình.
+Mỗi dòng giữ type/null/default/collation chính xác từ migration tương ứng; thứ tự nhóm theo version, không phải ordinal SQL.
 
-Role ADMIN/RECEPTIONIST không mặc nhiên có profile Doctor/Patient. Role, trạng thái và
-quan hệ liên kết là ràng buộc nhiều bảng do service thực thi trong transaction có khóa
-user, vì FK đơn không kiểm tra role. Luồng đổi role phải giữ bất biến này. Backend
-cần review riêng trước khi mở rộng đa vai trò; **D02 đã chốt một User có một role**,
-PATIENT tự đăng ký, public API không cấp/đổi role. Profile Doctor/Patient chưa triển khai
-D02; không tự liên kết theo email/phone. Quan hệ đề xuất vẫn giữ cho D03/D04.
+### `medical_services` — V15 / S4-03
 
-## 4. Từ điển dữ liệu
-
-Danh sách cột đầy đủ và quan hệ trực quan: [erd.mmd](../../database/erd.mmd).
-Kiểu DECIMAL của quantity trong Mermaid được chú thích độ chính xác SQL `DECIMAL(10,2)`.
-Các ràng buộc sau là yêu cầu cho migration sau review.
-
-### users
-
-`id BIGINT`; `email VARCHAR(254)` UNIQUE; `password_hash VARCHAR(255)`;
-`full_name VARCHAR(120)`; `role VARCHAR(20)` thuộc ADMIN/RECEPTIONIST/DOCTOR/PATIENT;
-`status VARCHAR(16)` ACTIVE/DISABLED; `last_login_at DATETIME(6)` nullable;
-created_at, updated_at. Hash mật khẩu bằng thư viện bảo mật phù hợp (Argon2id/bcrypt),
-không plaintext, không mã hóa đảo ngược; không trả password_hash qua API.
-
-### specialties
-
-`id BIGINT`; `code VARCHAR(32)` UNIQUE; `name VARCHAR(120)` UNIQUE;
-`description TEXT` nullable; `is_active BOOLEAN` mặc định true; timestamps.
-Ngừng chuyên khoa khi còn bác sĩ/lượt hẹn phải qua quy tắc service, không xóa lịch sử.
-
-### doctors
-
-`id BIGINT`; `user_id BIGINT` FK users, UNIQUE; `specialty_id BIGINT` FK specialties;
-`doctor_code VARCHAR(32)` UNIQUE; `license_number VARCHAR(100)` nullable UNIQUE;
-`biography TEXT` nullable; `is_active BOOLEAN`; timestamps. License được trim/uppercase
-với collation binary; dev chỉ dùng dữ liệu giả. Nếu bác sĩ/user/chuyên khoa không hoạt
-động thì không nhận lịch mới, nhưng giữ tra cứu lịch sử được phân quyền.
-
-### patients
-
-`id BIGINT`; `user_id BIGINT` nullable FK users, UNIQUE; `patient_code VARCHAR(32)` UNIQUE;
-`full_name VARCHAR(120)`; `date_of_birth DATE` nullable; `sex VARCHAR(16)` nullable
-(FEMALE/MALE/OTHER/UNKNOWN); `phone VARCHAR(24)`, `address VARCHAR(255)` nullable;
-`is_active BOOLEAN`; timestamps. Không UNIQUE họ tên, ngày sinh hay điện thoại.
-Ngày sinh không vượt ngày hiện tại là validation service (không CHECK theo NOW()).
-
-### doctor_schedules
-
-`id BIGINT`; `doctor_id BIGINT` FK doctors; `starts_at`, `ends_at DATETIME(6)`;
-`status VARCHAR(16)` OPEN/CLOSED; `room_label VARCHAR(64)` nullable; timestamps.
-CHECK starts_at < ends_at; UNIQUE `(doctor_id, starts_at, ends_at)` ngăn bản sao chính xác;
-UNIQUE `(id, doctor_id)` làm referenced key cho composite FK của appointments.
-Các khoảng OPEN của một bác sĩ không được giao nhau: service khóa hàng doctors rồi
-kiểm tra khoảng. Không coi UNIQUE ba cột là đủ chống overlap.
-
-### appointments
-
-`id BIGINT`; `appointment_code VARCHAR(32)` UNIQUE; `patient_id BIGINT` FK patients;
-`doctor_id BIGINT` FK doctors; `schedule_id BIGINT`; `created_by BIGINT` FK users;
-`request_key VARCHAR(64)`; `request_fingerprint CHAR(64)`; starts_at, ends_at;
-`status VARCHAR(20)` thuộc BOOKED/CHECKED_IN/IN_PROGRESS/COMPLETED/CANCELLED/NO_SHOW;
-`reason VARCHAR(500)` nullable; `checked_in_at DATETIME(6)`, `checked_in_by BIGINT` FK users,
-`cancelled_at DATETIME(6)`, `cancellation_reason VARCHAR(255)` đều nullable; timestamps.
-
-Composite FK `(schedule_id, doctor_id)` → doctor_schedules `(id, doctor_id)` bảo đảm
-lịch thuộc đúng bác sĩ. CHECK starts_at < ends_at; CHECK hai cột check-in cùng NULL
-hoặc cùng khác NULL; CANCELLED yêu cầu cancelled_at khác NULL, trạng thái khác yêu cầu
-cancelled_at NULL. Service kiểm tra thời gian hẹn nằm trọn trong lịch OPEN, lịch không
-quá khứ, quyền actor, trạng thái hoạt động. Không đặt UNIQUE đơn giản trên giờ bắt đầu.
-
-UNIQUE `(created_by, request_key)` chống retry tạo nhiều lịch từ cùng actor. Client
-cấp key cho mỗi thao tác tạo; backend tính fingerprint từ payload canonical
-(patient/doctor/schedule/start/end/reason), so với yêu cầu cũ trước khi trả cùng kết quả;
-cùng key khác payload trả 409. Không lưu payload gốc vào audit. Luồng dùng key mới cho
-yêu cầu mới; retry request cũ trả resource hiện tại, kể cả đã hủy.
-
-### medical_records
-
-`id BIGINT`; `appointment_id BIGINT` FK appointments, UNIQUE; `symptoms TEXT`,
-`diagnosis TEXT`, `clinical_notes TEXT` nullable trong draft; `status VARCHAR(16)`
-DRAFT/FINAL; `version BIGINT` mặc định 0, CHECK >= 0; finalized_at, released_at
-DATETIME(6) nullable; timestamps. CHECK DRAFT có finalized_at/released_at NULL;
-FINAL có finalized_at khác NULL; nếu released_at có giá trị thì >= finalized_at.
-Service yêu cầu symptoms/diagnosis hợp lệ trước FINAL; release là hành động riêng,
-mặc định không release. Không sửa FINAL trực tiếp; quy trình đính chính còn chờ review.
-
-Bệnh nhân và bác sĩ được suy ra qua appointment, không nhân bản patient_id/doctor_id
-để tránh mâu thuẫn. Appointment gắn record không được đổi patient/doctor/schedule/thời
-gian. Tạo record chỉ khi IN_PROGRESS; hoàn tất hẹn cần record FINAL, cùng transaction.
-
-### prescriptions
-
-`id BIGINT`; `medical_record_id BIGINT` FK medical_records, UNIQUE;
-`is_simulation BOOLEAN` mặc định true, CHECK = 1; `status VARCHAR(16)` DRAFT/FINAL;
-`notes TEXT` nullable; timestamps. Bác sĩ/patient suy ra từ record/appointment.
-Finalize record phải kiểm tra đơn (nếu có) FINAL; finalize đơn yêu cầu >= 1 item.
-Đơn chỉ được sửa khi record còn DRAFT và đơn DRAFT. FINAL bất biến; mọi giao diện,
-export đều ghi **“MÔ PHỎNG — KHÔNG DÙNG ĐỂ ĐIỀU TRỊ”**. Không liên kết nhà thuốc hay
-cung cấp hướng dẫn điều trị thật.
-
-### prescription_items
-
-`id BIGINT`; `prescription_id BIGINT` FK prescriptions;
-`line_no SMALLINT` CHECK > 0; `medication_name VARCHAR(160)`; `dosage_text VARCHAR(120)`;
-`frequency_text VARCHAR(120)`; `duration_days SMALLINT` CHECK > 0;
-`quantity DECIMAL(10,2)` CHECK > 0; `unit VARCHAR(32)`;
-`instructions VARCHAR(255)` nullable; timestamps. UNIQUE `(prescription_id, line_no)`.
-Tên thuốc là snapshot giả lập dạng text, không tạo danh mục thuốc/tồn kho trong D01.
-Validation giới hạn độ dài, khoảng số và cấm item trên đơn đã FINAL.
-
-### notifications
-
-`id BIGINT`; `user_id BIGINT` FK users; `appointment_id BIGINT` nullable FK appointments;
-`type VARCHAR(32)` APPOINTMENT_CREATED/APPOINTMENT_UPDATED/RECORD_RELEASED;
-`title VARCHAR(160)`; `message VARCHAR(500)`; `read_at DATETIME(6)` nullable; created_at.
-Chỉ thông báo chung và link ID; không chứa chẩn đoán, triệu chứng hoặc đơn thuốc.
-Service xác minh recipient được phép biết appointment và notification theo ownership.
-Không hard delete thông báo để né chính sách lưu giữ. D01 chưa có delivery/outbox:
-ghi notification nội bộ trong transaction; gửi email/SMS sẽ cần thiết kế riêng.
-
-### audit_logs
-
-`id BIGINT`; `actor_user_id BIGINT` nullable FK users (NULL cho system);
-`action VARCHAR(64)`; `entity_type VARCHAR(64)`; `entity_id BIGINT` nullable;
-`correlation_id VARCHAR(64)`; `outcome VARCHAR(16)` SUCCESS/DENIED/FAILED;
-`metadata JSON` nullable; created_at. entity_id là tham chiếu logic theo entity_type,
-không thể dùng một FK đa hình đến 11 bảng. Service kiểm tra type/ID khi có resource;
-login fail chưa xác định tài nguyên dùng entity_type AUTH_ATTEMPT, entity_id NULL và
-correlation_id để truy vết, không ghi ID giả hoặc email nhập vào metadata.
-
-Audit append-only; không cập nhật/xóa qua API. Metadata allowlist chỉ gồm mã trạng thái,
-tên trường đã đổi và lý do truy cập đã phân loại; không chứa old/new payload khám,
-password/hash/token, nội dung đơn thuốc hay PII không cần thiết. Dữ liệu bị từ chối
-vẫn phải có audit độc lập với transaction nghiệp vụ bị rollback; nếu chưa biết actor
-thì để NULL. Chính sách lưu giữ/archival và chống sửa audit cần được duyệt.
-
-## 5. Chỉ mục đề xuất
-
-Ngoài PK, UNIQUE ở trên và chỉ mục cho mọi FK (tái sử dụng leftmost prefix phù hợp):
-
-| Bảng | Index đề xuất | Truy vấn |
-| --- | --- | --- |
-| doctors | (specialty_id, is_active, id) | Danh sách bác sĩ theo chuyên khoa |
-| doctor_schedules | (doctor_id, status, starts_at, ends_at) | Kiểm tra lịch mở/overlap |
-| appointments | (doctor_id, starts_at, ends_at, status) | Overlap theo bác sĩ |
-| appointments | (patient_id, starts_at, id) | Lịch sử bệnh nhân, phân trang ổn định |
-| appointments | (schedule_id, doctor_id) | Composite FK |
-| appointments | (checked_in_by) | FK người check-in |
-| appointments | (status, starts_at, id) | Hàng đợi check-in/lịch trong ngày |
-| notifications | (user_id, read_at, created_at, id), (appointment_id) | Hộp thư owner/FK |
-| audit_logs | (entity_type, entity_id, created_at, id) | Lịch sử tài nguyên |
-| audit_logs | (actor_user_id, created_at, id), (correlation_id) | Truy vết actor/request |
-
-UNIQUE appointment_id của record, medical_record_id của đơn, (prescription_id, line_no)
-đã phục vụ FK tương ứng. UNIQUE (created_by, request_key) phục vụ FK created_by.
-Không tạo thêm index riêng trên cùng prefix một cách máy móc. EXPLAIN với dữ liệu giả
-đại diện sau khi có schema; không index toàn văn nội dung bệnh án mặc định.
-
-## 6. Chống đặt trùng lịch bác sĩ
-
-Điều kiện giao nhau: `existing.starts_at < requested.ends_at AND existing.ends_at > requested.starts_at`.
-BOOKED/CHECKED_IN/IN_PROGRESS/COMPLETED giữ khoảng đã dùng; CANCELLED/NO_SHOW giải phóng.
-Chưa cho phép đặt lịch quá khứ nên giữ COMPLETED không gây cản trở đặt mới. Cùng bác sĩ
-[09:00,09:30) và [09:30,10:00) hợp lệ; [09:15,09:45) xung đột. Hai bác sĩ khác nhau có
-thể khám cùng giờ. Không dùng pre-check UI hoặc khóa trong bộ nhớ một backend instance.
-
-Giao thức transaction đề xuất, cần áp dụng cho **mọi writer**, kể cả admin/import:
-
-1. Kiểm tra quyền, định dạng và idempotency; mở transaction InnoDB, isolation đề xuất
-   READ COMMITTED. FK/UNIQUE/CHECK vẫn là lớp bảo vệ bắt buộc.
-2. `SELECT id FROM doctors WHERE id = :doctorId FOR UPDATE` khóa hàng bác sĩ đã tồn tại.
-   Đây là điểm tuần tự hóa ngay cả khi chưa có appointment nào. Không chỉ khóa kết quả
-   SELECT appointments rỗng. Giữ khóa đến COMMIT/ROLLBACK.
-3. Đọc lại schedule/doctor/user/specialty đang hoạt động và kiểm tra hẹn nằm trong
-   khoảng OPEN. Các luồng ngừng hoạt động cũng cần đồng bộ với booking; thứ tự khóa
-   thống nhất do Backend chốt, ví dụ specialty → users liên quan (ID tăng) → doctors
-   (ID tăng) → schedules → appointments. Không lấy user lock sau doctor lock ở luồng khác.
-4. Đọc overlap bằng locking read `FOR UPDATE` để dùng trạng thái hiện hành (tránh
-   snapshot cũ nếu isolation khác). Bỏ chính appointment khi đổi giờ. Nếu có overlap,
-   rollback và trả 409 APPOINTMENT_CONFLICT; không lưu nửa chừng.
-5. Ghi appointment + notification nội bộ + audit SUCCESS trong cùng transaction,
-   COMMIT. Duplicate request_key phải reload bằng locking/current read và so fingerprint;
-   trả lịch đã tạo nếu cùng payload, 409 nếu khác.
-
-Đổi lịch qua hai bác sĩ phải khóa cả bác sĩ cũ/mới theo ID tăng, rồi khóa lại appointment
-và kiểm tra doctor chưa bị writer khác đổi trước đó; nếu khác thì rollback/retry từ đầu.
-Tạo/sửa/đóng lịch làm việc, hủy lịch hẹn và chuyển NO_SHOW phải dùng cùng khóa doctors.
-Một schedule đã có bất kỳ appointment nào thì doctor/starts_at/ends_at bất biến để giữ
-lịch sử; tạo khoảng mới nếu cần đổi giờ. Không đóng lịch còn hẹn BOOKED/CHECKED_IN/
-IN_PROGRESS; phải giải quyết hẹn trước. Lịch đóng vẫn giữ lịch sử đã kết thúc.
-Đổi giờ appointment chỉ cho BOOKED; lịch đã check-in/khám không di chuyển.
-
-Deadlock/lock timeout: rollback toàn bộ, retry có giới hạn với cùng request_key và
-backoff; không báo thành công khi transaction thất bại. Bounded retry thất bại trả lỗi
-tạm thời theo API contract, không báo nhầm conflict nghiệp vụ. Nếu traffic tăng, cân
-nhắc bảng slot riêng sau review; D01 chấp nhận tuần tự hóa từng bác sĩ. Tài khoản viết
-DB trực tiếp có thể bỏ qua giao thức nên phải hạn chế quyền và đường ghi dữ liệu.
-
-MySQL cung cấp khóa locking read trong transaction; giao thức trên là đề xuất của dự án,
-cần test song song thật trước khi xác nhận: [MySQL locking reads](https://dev.mysql.com/doc/refman/8.4/en/innodb-locking-reads.html).
-
-## 7. Trạng thái và tính nhất quán
-
-- BOOKED → CHECKED_IN → IN_PROGRESS → COMPLETED. BOOKED → CANCELLED hoặc NO_SHOW;
-  CHECKED_IN → CANCELLED chỉ bởi lễ tân/admin trước khám và phải có lý do (chờ xác nhận).
-  NO_SHOW chỉ sau thời điểm/grace period được Backend chốt. Trạng thái kết thúc không mở lại.
-- Check-in bởi RECEPTIONIST/ADMIN: khóa appointment, kiểm tra BOOKED và cửa sổ thời gian;
-  ghi actor/time UTC. Retry trả cùng dữ liệu check-in, không tạo lại sự kiện; không
-  check-in lịch CANCELLED/NO_SHOW/COMPLETED. CHECKED_IN/IN_PROGRESS/COMPLETED bắt buộc có
-  hai trường check-in; CANCELLED có thể có nếu đã check-in trước khi hủy.
-- Bác sĩ được phân công mới bắt đầu/hoàn tất khám. Tạo FINAL record và chuyển COMPLETED
-  cùng transaction; prescription nếu có phải FINAL. Version optimistic lock ngăn hai
-  lần sửa draft ghi đè nhau; trả 409 khi version cũ.
-- Sửa record/đơn/item và finalize đều khóa record cha trước, rồi đơn và item theo ID;
-  kiểm tra lại trạng thái/version dưới khóa để không thêm item hoặc ghi draft sau finalize.
-- Status transition, nonempty FINAL, containment giữa các bảng, role và ít nhất một item
-  là validation service; CHECK/FK đơn không thể thực thi toàn bộ các luật này.
-- Không đổi danh tính/assignment của hẹn đã có hồ sơ; ngừng hoạt động bác sĩ không làm
-  mất quyền tra cứu lịch sử đã được cho phép. Quy tắc hủy sau khi khám cần review riêng.
-
-## 8. Bảo vệ dữ liệu khám bệnh
-
-Phân quyền kết hợp role và ownership/assignment ngay tại service/query, kể cả list,
-search, export và API con; không dựa vào ẩn nút UI hay ID khó đoán.
-
-| Vai trò | Dữ liệu được truy cập theo đề xuất |
+| Column | Type / null / default |
 | --- | --- |
-| ADMIN | Quản lý user/chuyên khoa/bác sĩ, metadata vận hành; không mặc nhiên đọc nội dung bệnh án |
-| RECEPTIONIST | Hồ sơ liên hệ tối thiểu, lịch và check-in; không xem diagnosis/clinical_notes/đơn |
-| DOCTOR | Lịch được phân công; tạo/sửa draft của lượt khám mình; lịch sử khám khác bác sĩ mặc định từ chối |
-| PATIENT | Lịch/hồ sơ liên kết users.id của mình; chỉ đọc record FINAL đã released_at và đơn FINAL mô phỏng tương ứng |
-| User chưa đăng nhập/disabled | Không truy cập dữ liệu riêng; chính sách thư mục bác sĩ công khai chờ review |
+| id | BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY |
+| code | VARCHAR(32) ASCII / ascii_bin NOT NULL UNIQUE |
+| name | VARCHAR(120) NOT NULL |
+| specialty_id | BIGINT NOT NULL, FK specialties(id), DELETE/UPDATE RESTRICT |
+| price_vnd | BIGINT NOT NULL |
+| deposit_vnd | BIGINT NOT NULL |
+| slot_minutes | SMALLINT NOT NULL |
+| is_active | BOOLEAN NOT NULL DEFAULT TRUE |
+| version | BIGINT NOT NULL DEFAULT 0 |
+| created_at | DATETIME(6) NOT NULL, UTC, application supplied |
+| updated_at | DATETIME(6) NOT NULL, UTC, application supplied |
 
-Không có quyền “break glass” ngầm. Nếu cần bác sĩ xem lịch sử bệnh nhân toàn phòng khám,
-phải review cơ sở cấp quyền, mục đích truy cập và audit trước khi nới chính sách.
-IDOR phải kiểm tra cả appointment/record/prescription/item/notification và chống gửi
-patient_id/doctor_id/role/created_by tùy ý; created_by/check-in actor lấy từ principal.
+Code theo CatalogValues `[A-Z0-9][A-Z0-9_-]{0,31}`; name không blank.
+CHECK: price≥0, 0≤deposit≤price, slot IN (15,30,60), active IN (0,1), version≥0.
+UNIQUE `uk_medical_services_code`; index
+`ix_medical_services_specialty_active_code_id(specialty_id,is_active,code,id)`.
+Không unique name, không seed bảng giá. Một specialty có nhiều services.
+Active-specialty invariant do transaction service giữ khóa specialty trước service;
+`@Version` chống stale write. Không thể biểu diễn invariant liên bảng bằng row CHECK.
 
-TLS khi truyền dữ liệu ở môi trường chia sẻ/production; mã hóa disk/backup, khóa nằm
-ngoài repo và tách khỏi backup. Cân nhắc mã hóa trường nhạy cảm theo threat model,
-có rotation và đánh giá ảnh hưởng tìm kiếm. Không dùng dữ liệu bệnh nhân thật cho dev/CI.
-Log/audit chỉ metadata tối thiểu; phản hồi API allowlist field, không lộ password/hash.
-Ngăn cache công khai (`Cache-Control: no-store` cho nội dung bệnh án), làm sạch đầu vào
-và escape đầu ra chống stored XSS; SQL parameterized, giới hạn phân trang/rate limit.
+### `users`
 
-DB app production chỉ quyền DML cần thiết; audit chỉ INSERT/SELECT theo phạm vi cần thiết,
-không UPDATE/DELETE; tài khoản migration và backup riêng. `clinic_app` do official image
-tạo có quyền rộng trên database dev nên chưa đạt mô hình phân quyền production.
-Ghi audit cho xem/xuất/sửa bệnh án, release, đổi quyền, liên kết patient và truy cập bị từ chối.
-Schema D01 không tự đảm bảo tính bất biến audit ở tầng DB.
+| Column          | SQL type / thuộc tính                                                 | Nguồn |
+| --------------- | --------------------------------------------------------------------- | ----- |
+| `id`            | `BIGINT NOT NULL AUTO_INCREMENT`                                      | V1    |
+| `email`         | `VARCHAR(254) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL`     | V1    |
+| `password_hash` | `VARCHAR(255) NOT NULL`                                               | V1    |
+| `full_name`     | `VARCHAR(120) NOT NULL`                                               | V1    |
+| `role`          | `VARCHAR(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin NOT NULL` | V1    |
+| `status`        | `VARCHAR(16) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin NOT NULL` | V1    |
+| `last_login_at` | `DATETIME(6) NULL`                                                    | V1    |
+| `created_at`    | `DATETIME(6) NOT NULL`                                                | V1    |
+| `updated_at`    | `DATETIME(6) NOT NULL`                                                | V1    |
+| `phone`         | `VARCHAR(24) NULL`                                                    | V4    |
+| `address`       | `VARCHAR(255) NULL`                                                   | V4    |
+| `auth_provider` | `VARCHAR(16) NOT NULL DEFAULT 'LOCAL'`                                | V14   |
+| `google_sub`    | `VARCHAR(255) NULL`                                                   | V14   |
 
-Thời hạn lưu hồ sơ, cơ sở pháp lý, đồng ý chia sẻ, quyền đính chính/ẩn danh, RPO/RTO
-và quy trình xử lý sự cố cần đơn vị vận hành chốt; đây không phải tuyên bố tuân thủ pháp lý.
+PK / FK / UNIQUE / CHECK / indexes (khai báo SQL):
 
-## 9. Flyway và rollout sau phê duyệt
+- V1: `CONSTRAINT pk_users PRIMARY KEY (id)`
+- V1: `CONSTRAINT uk_users_email UNIQUE (email)`
+- V1: `CONSTRAINT chk_users_email_canonical CHECK ( CHAR_LENGTH(email) > 0 AND CAST(email AS BINARY) = CAST(LOWER(TRIM(email)) AS BINARY) )`
+- V1: `CONSTRAINT chk_users_role CHECK ( role IN ('ADMIN', 'DOCTOR', 'RECEPTIONIST', 'PATIENT') )`
+- V1: `CONSTRAINT chk_users_status CHECK ( status IN ('ACTIVE', 'DISABLED') )`
+- V4: `CONSTRAINT chk_users_phone CHECK ( phone IS NULL OR ( CHAR_LENGTH(TRIM(phone)) > 0 AND CAST(phone AS BINARY) = CAST(TRIM(phone) AS BINARY) ) )`
+- V4: `CONSTRAINT chk_users_address CHECK ( address IS NULL OR CHAR_LENGTH(address) <= 255 )`
+- V14: `CONSTRAINT chk_users_auth_provider CHECK (auth_provider IN ('LOCAL', 'GOOGLE'))`
+- V14: `CONSTRAINT uk_users_google_sub UNIQUE (google_sub)`
 
-- Đích: `backend/src/main/resources/db/migration`. D01 không tạo SQL nghiệp vụ, seed
-  tự động hoặc script trong `/docker-entrypoint-initdb.d` trước Backend xác nhận.
-- Tên chốt D02: `V<integer>__<mo_ta_snake_case>.sql`, bắt đầu duy nhất
-  `V1__create_users.sql`, sau đó V2, V3; không tạo V001 cùng version V1.
-  Version duy nhất tăng dần được phối hợp với Backend;
-  hai dấu gạch dưới; không sửa/đổi tên version đã áp dụng, thay bằng migration tiến mới.
-  Repeatable chỉ dành cho đối tượng phù hợp sau review, không tạo bảng nghiệp vụ bằng R__.
-- Thứ tự phụ thuộc: users + specialties → doctors + patients → doctor_schedules →
-  appointments → medical_records → prescriptions → prescription_items; notifications
-  sau users/appointments, audit_logs sau users. Đây là thứ tự dự kiến, chưa cấp version.
-- Flyway validate checksum trước migrate; kiểm tra `flyway_schema_history`, chạy lần hai
-  không đổi schema. Không tự baseline database có dữ liệu hoặc bật out-of-order để né lỗi.
-- `ddl-auto=validate` (hoặc none khi có cơ chế schema validation riêng), không update
-  ở production. Tắt Flyway clean trong môi trường có dữ liệu; không dùng clean/repair
-  để vượt checksum lỗi. Backend cần xác nhận phiên bản Flyway và module hỗ trợ MySQL.
-- MySQL DDL có implicit commit; không giả định toàn bộ file DDL rollback như DML.
-  Chia bước nhỏ, kiểm thử trên bản sao cô lập, backup trước rollout; xử lý thất bại
-  theo runbook. Rollback app chỉ khi schema tương thích; ưu tiên roll-forward,
-  restore chỉ vào instance mới sau xác minh, không ghi đè database đang dùng.
-- Thay đổi phá vỡ tương thích dùng add nullable → backfill có kiểm soát → đổi app →
-  siết constraint/loại cột ở đợt sau. Dùng EXPLAIN và đánh giá lock trước index/DDL lớn.
+### `specialties`
 
-Quy tắc version/checksum tham khảo [Flyway versioned migrations](https://documentation.red-gate.com/fd/versioned-migrations-273973333.html).
+| Column        | SQL type / thuộc tính                                        | Nguồn |
+| ------------- | ------------------------------------------------------------ | ----- |
+| `id`          | `BIGINT NOT NULL AUTO_INCREMENT`                             | V2    |
+| `code`        | `VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL` | V2    |
+| `name`        | `VARCHAR(120) NOT NULL`                                      | V2    |
+| `description` | `TEXT NULL`                                                  | V2    |
+| `is_active`   | `BOOLEAN NOT NULL DEFAULT TRUE`                              | V2    |
+| `created_at`  | `DATETIME(6) NOT NULL`                                       | V2    |
+| `updated_at`  | `DATETIME(6) NOT NULL`                                       | V2    |
 
-## 10. Các quyết định cần Backend review
+PK / FK / UNIQUE / CHECK / indexes (khai báo SQL):
 
-1. Role đơn/đa vai trò, một/đa chuyên khoa, quyền bác sĩ xem lịch sử và luồng release bệnh án.
-2. Khoảng lịch, thời lượng/grace period, cùng bệnh nhân hẹn hai bác sĩ cùng giờ có được phép
-   không (D01 chỉ bắt buộc chống overlap bác sĩ), điều kiện hủy sau check-in.
-3. Thứ tự khóa thống nhất cho booking/đổi role/disable/sửa schedule; isolation, retry và API lỗi.
-4. Chính sách đính chính FINAL, lưu giữ dữ liệu/audit, mã hóa, RPO/RTO và quyền production.
-5. Chốt collation tên chuyên khoa/license, version MySQL patch/digest, Flyway/module/phiên bản
-   backend trước khi viết migration chính thức; chốt danh mục action/entity_type audit.
+- V2: `CONSTRAINT pk_specialties PRIMARY KEY (id)`
+- V2: `CONSTRAINT uk_specialties_code UNIQUE (code)`
+- V2: `CONSTRAINT uk_specialties_name UNIQUE (name)`
+- V2: `CONSTRAINT chk_specialties_code CHECK ( CHAR_LENGTH(code) > 0 AND CAST(code AS BINARY) = CAST(UPPER(TRIM(code)) AS BINARY) )`
+- V2: `CONSTRAINT chk_specialties_name CHECK ( CHAR_LENGTH(TRIM(name)) > 0 AND CAST(name AS BINARY) = CAST(TRIM(name) AS BINARY) )`
+- V2: `CONSTRAINT chk_specialties_description CHECK (description IS NULL OR CHAR_LENGTH(description) <= 5000)`
+- V2: `CONSTRAINT chk_specialties_active CHECK (is_active IN (0, 1))`
+- V2: `INDEX ix_specialties_active_code_id (is_active, code, id)`
+
+### `doctors`
+
+| Column           | SQL type / thuộc tính                                         | Nguồn |
+| ---------------- | ------------------------------------------------------------- | ----- |
+| `id`             | `BIGINT NOT NULL AUTO_INCREMENT`                              | V2    |
+| `user_id`        | `BIGINT NOT NULL`                                             | V2    |
+| `specialty_id`   | `BIGINT NOT NULL`                                             | V2    |
+| `doctor_code`    | `VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL`  | V2    |
+| `license_number` | `VARCHAR(100) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NULL` | V2    |
+| `biography`      | `TEXT NULL`                                                   | V2    |
+| `is_active`      | `BOOLEAN NOT NULL DEFAULT TRUE`                               | V2    |
+| `created_at`     | `DATETIME(6) NOT NULL`                                        | V2    |
+| `updated_at`     | `DATETIME(6) NOT NULL`                                        | V2    |
+
+PK / FK / UNIQUE / CHECK / indexes (khai báo SQL):
+
+- V2: `CONSTRAINT pk_doctors PRIMARY KEY (id)`
+- V2: `CONSTRAINT uk_doctors_user UNIQUE (user_id)`
+- V2: `CONSTRAINT uk_doctors_code UNIQUE (doctor_code)`
+- V2: `CONSTRAINT uk_doctors_license UNIQUE (license_number)`
+- V2: `CONSTRAINT fk_doctors_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE RESTRICT ON UPDATE RESTRICT`
+- V2: `CONSTRAINT fk_doctors_specialty FOREIGN KEY (specialty_id) REFERENCES specialties (id) ON DELETE RESTRICT ON UPDATE RESTRICT`
+- V2: `CONSTRAINT chk_doctors_code CHECK ( CHAR_LENGTH(doctor_code) > 0 AND CAST(doctor_code AS BINARY) = CAST(UPPER(TRIM(doctor_code)) AS BINARY) )`
+- V2: `CONSTRAINT chk_doctors_license CHECK ( license_number IS NULL OR ( CHAR_LENGTH(license_number) > 0 AND CAST(license_number AS BINARY) = CAST(UPPER(TRIM(license_number)) AS BINARY) ) )`
+- V2: `CONSTRAINT chk_doctors_biography CHECK (biography IS NULL OR CHAR_LENGTH(biography) <= 5000)`
+- V2: `CONSTRAINT chk_doctors_active CHECK (is_active IN (0, 1))`
+- V2: `INDEX ix_doctors_specialty_active_id (specialty_id, is_active, id)`
+
+### `patients`
+
+| Column          | SQL type / thuộc tính                                             | Nguồn |
+| --------------- | ----------------------------------------------------------------- | ----- |
+| `id`            | `BIGINT NOT NULL AUTO_INCREMENT`                                  | V3    |
+| `user_id`       | `BIGINT NULL`                                                     | V3    |
+| `patient_code`  | `VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL`      | V3    |
+| `full_name`     | `VARCHAR(120) NOT NULL`                                           | V3    |
+| `date_of_birth` | `DATE NULL`                                                       | V3    |
+| `sex`           | `VARCHAR(16) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin NULL` | V3    |
+| `phone`         | `VARCHAR(24) NULL`                                                | V3    |
+| `address`       | `VARCHAR(255) NULL`                                               | V3    |
+| `is_active`     | `BOOLEAN NOT NULL DEFAULT TRUE`                                   | V3    |
+| `created_at`    | `DATETIME(6) NOT NULL`                                            | V3    |
+| `updated_at`    | `DATETIME(6) NOT NULL`                                            | V3    |
+
+PK / FK / UNIQUE / CHECK / indexes (khai báo SQL):
+
+- V3: `CONSTRAINT pk_patients PRIMARY KEY (id)`
+- V3: `CONSTRAINT uk_patients_user UNIQUE (user_id)`
+- V3: `CONSTRAINT uk_patients_code UNIQUE (patient_code)`
+- V3: `CONSTRAINT fk_patients_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE RESTRICT ON UPDATE RESTRICT`
+- V3: `CONSTRAINT chk_patients_code CHECK ( CHAR_LENGTH(patient_code) > 0 AND CAST(patient_code AS BINARY) = CAST(UPPER(TRIM(patient_code)) AS BINARY) )`
+- V3: `CONSTRAINT chk_patients_full_name CHECK ( CHAR_LENGTH(TRIM(full_name)) > 0 AND CAST(full_name AS BINARY) = CAST(TRIM(full_name) AS BINARY) )`
+- V3: `CONSTRAINT chk_patients_sex CHECK ( sex IS NULL OR sex IN ('FEMALE', 'MALE', 'OTHER', 'UNKNOWN') )`
+- V3: `CONSTRAINT chk_patients_phone CHECK ( phone IS NULL OR ( CHAR_LENGTH(TRIM(phone)) > 0 AND CAST(phone AS BINARY) = CAST(TRIM(phone) AS BINARY) ) )`
+- V3: `CONSTRAINT chk_patients_address CHECK (address IS NULL OR CHAR_LENGTH(address) <= 255)`
+- V3: `CONSTRAINT chk_patients_active CHECK (is_active IN (0, 1))`
+- V3: `INDEX ix_patients_active_name_id (is_active, full_name, id)`
+- V3: `INDEX ix_patients_phone (phone)`
+
+### `doctor_schedules`
+
+| Column         | SQL type / thuộc tính                                                                  | Nguồn |
+| -------------- | -------------------------------------------------------------------------------------- | ----- |
+| `id`           | `BIGINT NOT NULL AUTO_INCREMENT`                                                       | V5    |
+| `doctor_id`    | `BIGINT NOT NULL`                                                                      | V5    |
+| `work_date`    | `DATE NOT NULL`                                                                        | V5    |
+| `start_at_utc` | `DATETIME(6) NOT NULL`                                                                 | V5    |
+| `end_at_utc`   | `DATETIME(6) NOT NULL`                                                                 | V5    |
+| `slot_minutes` | `SMALLINT NOT NULL DEFAULT 30`                                                         | V5    |
+| `status`       | `VARCHAR(16) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin NOT NULL DEFAULT 'ACTIVE'` | V5    |
+| `version`      | `BIGINT NOT NULL DEFAULT 0`                                                            | V5    |
+| `created_at`   | `DATETIME(6) NOT NULL`                                                                 | V5    |
+| `updated_at`   | `DATETIME(6) NOT NULL`                                                                 | V5    |
+
+PK / FK / UNIQUE / CHECK / indexes (khai báo SQL):
+
+- V5: `CONSTRAINT pk_doctor_schedules PRIMARY KEY (id)`
+- V5: `CONSTRAINT fk_doctor_schedules_doctor FOREIGN KEY (doctor_id) REFERENCES doctors (id) ON DELETE RESTRICT ON UPDATE RESTRICT`
+- V5: `CONSTRAINT chk_doctor_schedules_time_range CHECK (start_at_utc < end_at_utc)`
+- V5: `CONSTRAINT chk_doctor_schedules_slot_minutes CHECK (slot_minutes IN (15, 30, 60))`
+- V5: `CONSTRAINT chk_doctor_schedules_status CHECK (status IN ('ACTIVE', 'BLOCKED'))`
+- V5: `CONSTRAINT chk_doctor_schedules_version CHECK (version >= 0)`
+- V5: `INDEX ix_doctor_schedules_doctor_date_status (doctor_id, work_date, status)`
+- V5: `INDEX ix_doctor_schedules_doctor_start (doctor_id, start_at_utc)`
+- V6: `CONSTRAINT uk_doctor_schedules_id_doctor UNIQUE (id, doctor_id)`
+
+### `appointments`
+
+| Column                  | SQL type / thuộc tính                                                                                        | Nguồn |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------ | ----- |
+| `id`                    | `BIGINT NOT NULL AUTO_INCREMENT`                                                                             | V6    |
+| `appointment_code`      | `VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL`                                                 | V6    |
+| `patient_id`            | `BIGINT NOT NULL`                                                                                            | V6    |
+| `doctor_id`             | `BIGINT NOT NULL`                                                                                            | V6    |
+| `schedule_id`           | `BIGINT NOT NULL`                                                                                            | V6    |
+| `created_by`            | `BIGINT NOT NULL`                                                                                            | V6    |
+| `start_at_utc`          | `DATETIME(6) NOT NULL`                                                                                       | V6    |
+| `end_at_utc`            | `DATETIME(6) NOT NULL`                                                                                       | V6    |
+| `status`                | `VARCHAR(16) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin NOT NULL DEFAULT 'PENDING'`                      | V6    |
+| `reason`                | `VARCHAR(500) NULL`                                                                                          | V6    |
+| `request_key`           | `VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL`                                                 | V6    |
+| `request_fingerprint`   | `CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL`                                                    | V6    |
+| `active_slot_start_utc` | `DATETIME(6) GENERATED ALWAYS AS ( CASE WHEN status != 'CANCELLED' THEN start_at_utc ELSE NULL END ) STORED` | V6    |
+| `version`               | `BIGINT NOT NULL DEFAULT 0`                                                                                  | V6    |
+| `created_at`            | `DATETIME(6) NOT NULL`                                                                                       | V6    |
+| `updated_at`            | `DATETIME(6) NOT NULL`                                                                                       | V6    |
+| `cancelled_at`          | `DATETIME(6) NULL`                                                                                           | V7    |
+| `cancelled_by`          | `BIGINT NULL`                                                                                                | V7    |
+| `cancellation_reason`   | `VARCHAR(255) NULL`                                                                                          | V7    |
+| `rescheduled_at`        | `DATETIME(6) NULL`                                                                                           | V7    |
+| `rescheduled_by`        | `BIGINT NULL`                                                                                                | V7    |
+| `previous_schedule_id`  | `BIGINT NULL`                                                                                                | V7    |
+| `previous_start_at_utc` | `DATETIME(6) NULL`                                                                                           | V7    |
+| `confirmed_at`          | `DATETIME(6) NULL`                                                                                           | V8    |
+| `confirmed_by`          | `BIGINT NULL`                                                                                                | V8    |
+| `checked_in_at`         | `DATETIME(6) NULL`                                                                                           | V8    |
+| `checked_in_by`         | `BIGINT NULL`                                                                                                | V8    |
+| `no_show_at`            | `DATETIME(6) NULL`                                                                                           | V8    |
+| `no_show_by`            | `BIGINT NULL`                                                                                                | V8    |
+
+PK / FK / UNIQUE / CHECK / indexes (khai báo SQL):
+
+- V6: `CONSTRAINT pk_appointments PRIMARY KEY (id)`
+- V6: `CONSTRAINT uk_appointments_code UNIQUE (appointment_code)`
+- V6: `CONSTRAINT uk_appointments_created_by_request_key UNIQUE (created_by, request_key)`
+- V6: `CONSTRAINT uk_appointments_doctor_active_slot UNIQUE (doctor_id, active_slot_start_utc)`
+- V6: `CONSTRAINT fk_appointments_patient FOREIGN KEY (patient_id) REFERENCES patients (id) ON DELETE RESTRICT ON UPDATE RESTRICT`
+- V6: `CONSTRAINT fk_appointments_doctor FOREIGN KEY (doctor_id) REFERENCES doctors (id) ON DELETE RESTRICT ON UPDATE RESTRICT`
+- V6: `CONSTRAINT fk_appointments_schedule FOREIGN KEY (schedule_id) REFERENCES doctor_schedules (id) ON DELETE RESTRICT ON UPDATE RESTRICT`
+- V6: `CONSTRAINT fk_appointments_schedule_doctor FOREIGN KEY (schedule_id, doctor_id) REFERENCES doctor_schedules (id, doctor_id) ON DELETE RESTRICT ON UPDATE RESTRICT`
+- V6: `CONSTRAINT fk_appointments_created_by FOREIGN KEY (created_by) REFERENCES users (id) ON DELETE RESTRICT ON UPDATE RESTRICT`
+- V6: `CONSTRAINT chk_appointments_code CHECK ( CHAR_LENGTH(appointment_code) > 0 AND CAST(appointment_code AS BINARY) = CAST(UPPER(TRIM(appointment_code)) AS BINARY) )`
+- V6: `CONSTRAINT chk_appointments_time_range CHECK (start_at_utc < end_at_utc)`
+- V6: `CONSTRAINT chk_appointments_status CHECK ( status IN ('PENDING', 'CONFIRMED', 'CHECKED_IN', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED', 'NO_SHOW') )`
+- V6: `CONSTRAINT chk_appointments_reason CHECK (reason IS NULL OR CHAR_LENGTH(reason) <= 500)`
+- V6: `CONSTRAINT chk_appointments_request_key CHECK ( CHAR_LENGTH(TRIM(request_key)) > 0 AND CAST(request_key AS BINARY) = CAST(TRIM(request_key) AS BINARY) )`
+- V6: `CONSTRAINT chk_appointments_request_fingerprint CHECK ( CHAR_LENGTH(request_fingerprint) = 64 AND CAST(request_fingerprint AS BINARY) = CAST(LOWER(TRIM(request_fingerprint)) AS BINARY) )`
+- V6: `CONSTRAINT chk_appointments_version CHECK (version >= 0)`
+- V6: `INDEX ix_appointments_doctor_time_status (doctor_id, start_at_utc, end_at_utc, status)`
+- V6: `INDEX ix_appointments_patient_start_id (patient_id, start_at_utc, id)`
+- V6: `INDEX ix_appointments_status_start_id (status, start_at_utc, id)`
+- V7: `CONSTRAINT fk_appointments_cancelled_by FOREIGN KEY (cancelled_by) REFERENCES users (id) ON DELETE RESTRICT ON UPDATE RESTRICT`
+- V7: `CONSTRAINT fk_appointments_rescheduled_by FOREIGN KEY (rescheduled_by) REFERENCES users (id) ON DELETE RESTRICT ON UPDATE RESTRICT`
+- V7: `CONSTRAINT fk_appointments_previous_schedule FOREIGN KEY (previous_schedule_id) REFERENCES doctor_schedules (id) ON DELETE RESTRICT ON UPDATE RESTRICT`
+- V7: `CONSTRAINT chk_appointments_cancellation_reason CHECK ( cancellation_reason IS NULL OR CHAR_LENGTH(cancellation_reason) <= 255 )`
+- V7: `CONSTRAINT chk_appointments_cancelled_at CHECK ( cancelled_at IS NULL OR cancelled_at >= created_at )`
+- V7: `CONSTRAINT chk_appointments_rescheduled_at CHECK ( rescheduled_at IS NULL OR rescheduled_at >= created_at )`
+- V7: `INDEX ix_appointments_cancelled_at (cancelled_at)`
+- V7: `INDEX ix_appointments_rescheduled_at (rescheduled_at)`
+- V8: `CONSTRAINT fk_appointments_confirmed_by FOREIGN KEY (confirmed_by) REFERENCES users (id) ON DELETE RESTRICT ON UPDATE RESTRICT`
+- V8: `CONSTRAINT fk_appointments_checked_in_by FOREIGN KEY (checked_in_by) REFERENCES users (id) ON DELETE RESTRICT ON UPDATE RESTRICT`
+- V8: `CONSTRAINT fk_appointments_no_show_by FOREIGN KEY (no_show_by) REFERENCES users (id) ON DELETE RESTRICT ON UPDATE RESTRICT`
+- V8: `CONSTRAINT chk_appointments_confirmed_at CHECK ( confirmed_at IS NULL OR confirmed_at >= created_at )`
+- V8: `CONSTRAINT chk_appointments_checked_in_at CHECK ( checked_in_at IS NULL OR checked_in_at >= created_at )`
+- V8: `CONSTRAINT chk_appointments_no_show_at CHECK ( no_show_at IS NULL OR no_show_at >= created_at )`
+- V8: `INDEX ix_appointments_confirmed_at (confirmed_at)`
+- V8: `INDEX ix_appointments_checked_in_at (checked_in_at)`
+- V8: `INDEX ix_appointments_no_show_at (no_show_at)`
+
+### `medical_records`
+
+| Column           | SQL type / thuộc tính            | Nguồn |
+| ---------------- | -------------------------------- | ----- |
+| `id`             | `BIGINT NOT NULL AUTO_INCREMENT` | V9    |
+| `appointment_id` | `BIGINT NOT NULL`                | V9    |
+| `symptoms`       | `TEXT NULL`                      | V9    |
+| `diagnosis`      | `TEXT NULL`                      | V9    |
+| `notes`          | `TEXT NULL`                      | V9    |
+| `conclusion`     | `TEXT NULL`                      | V9    |
+| `created_by`     | `BIGINT NOT NULL`                | V9    |
+| `completed_at`   | `DATETIME(6) NULL`               | V9    |
+| `completed_by`   | `BIGINT NULL`                    | V9    |
+| `version`        | `BIGINT NOT NULL DEFAULT 0`      | V9    |
+| `created_at`     | `DATETIME(6) NOT NULL`           | V9    |
+| `updated_at`     | `DATETIME(6) NOT NULL`           | V9    |
+| `released_at`    | `DATETIME(6) NULL`               | V10   |
+| `released_by`    | `BIGINT NULL`                    | V10   |
+
+PK / FK / UNIQUE / CHECK / indexes (khai báo SQL):
+
+- V9: `CONSTRAINT pk_medical_records PRIMARY KEY (id)`
+- V9: `CONSTRAINT uk_medical_records_appointment UNIQUE (appointment_id)`
+- V9: `CONSTRAINT fk_medical_records_appointment FOREIGN KEY (appointment_id) REFERENCES appointments (id) ON DELETE RESTRICT ON UPDATE RESTRICT`
+- V9: `CONSTRAINT fk_medical_records_created_by FOREIGN KEY (created_by) REFERENCES users (id) ON DELETE RESTRICT ON UPDATE RESTRICT`
+- V9: `CONSTRAINT fk_medical_records_completed_by FOREIGN KEY (completed_by) REFERENCES users (id) ON DELETE RESTRICT ON UPDATE RESTRICT`
+- V9: `CONSTRAINT chk_medical_records_version CHECK (version >= 0)`
+- V9: `CONSTRAINT chk_medical_records_completion CHECK ( (completed_at IS NULL AND completed_by IS NULL) OR (completed_at IS NOT NULL AND completed_by IS NOT NULL AND completed_at >= created_at) )`
+- V9: `INDEX ix_medical_records_created_by (created_by)`
+- V9: `INDEX ix_medical_records_completed_by (completed_by)`
+- V10: `CONSTRAINT fk_medical_records_released_by FOREIGN KEY (released_by) REFERENCES users (id) ON DELETE RESTRICT ON UPDATE RESTRICT`
+- V10: `CONSTRAINT chk_medical_records_release CHECK ( (released_at IS NULL AND released_by IS NULL) OR ( released_at IS NOT NULL AND released_by IS NOT NULL AND completed_at IS NOT NULL AND completed_by IS NOT NULL AND released_at >= completed_at ) )`
+- V10: `INDEX ix_medical_records_released_by (released_by)`
+
+### `prescriptions`
+
+| Column              | SQL type / thuộc tính            | Nguồn |
+| ------------------- | -------------------------------- | ----- |
+| `id`                | `BIGINT NOT NULL AUTO_INCREMENT` | V11   |
+| `medical_record_id` | `BIGINT NOT NULL`                | V11   |
+| `created_by`        | `BIGINT NOT NULL`                | V11   |
+| `created_at`        | `DATETIME(6) NOT NULL`           | V11   |
+| `updated_at`        | `DATETIME(6) NOT NULL`           | V11   |
+
+PK / FK / UNIQUE / CHECK / indexes (khai báo SQL):
+
+- V11: `CONSTRAINT pk_prescriptions PRIMARY KEY (id)`
+- V11: `CONSTRAINT uk_prescriptions_medical_record UNIQUE (medical_record_id)`
+- V11: `CONSTRAINT fk_prescriptions_medical_record FOREIGN KEY (medical_record_id) REFERENCES medical_records (id) ON DELETE RESTRICT ON UPDATE RESTRICT`
+- V11: `CONSTRAINT fk_prescriptions_created_by FOREIGN KEY (created_by) REFERENCES users (id) ON DELETE RESTRICT ON UPDATE RESTRICT`
+- V11: `INDEX ix_prescriptions_created_by (created_by)`
+
+### `prescription_items`
+
+| Column            | SQL type / thuộc tính            | Nguồn |
+| ----------------- | -------------------------------- | ----- |
+| `id`              | `BIGINT NOT NULL AUTO_INCREMENT` | V11   |
+| `prescription_id` | `BIGINT NOT NULL`                | V11   |
+| `medication_name` | `VARCHAR(200) NOT NULL`          | V11   |
+| `quantity`        | `INT NOT NULL`                   | V11   |
+| `dosage`          | `VARCHAR(100) NOT NULL`          | V11   |
+| `frequency`       | `VARCHAR(100) NOT NULL`          | V11   |
+| `duration_days`   | `INT NOT NULL`                   | V11   |
+| `instructions`    | `VARCHAR(1000) NULL`             | V11   |
+| `sort_order`      | `INT NOT NULL`                   | V11   |
+
+PK / FK / UNIQUE / CHECK / indexes (khai báo SQL):
+
+- V11: `CONSTRAINT pk_prescription_items PRIMARY KEY (id)`
+- V11: `CONSTRAINT uk_prescription_items_prescription_sort UNIQUE (prescription_id, sort_order)`
+- V11: `CONSTRAINT fk_prescription_items_prescription FOREIGN KEY (prescription_id) REFERENCES prescriptions (id) ON DELETE RESTRICT ON UPDATE RESTRICT`
+- V11: `CONSTRAINT chk_prescription_items_quantity CHECK (quantity >= 1 AND quantity <= 10000)`
+- V11: `CONSTRAINT chk_prescription_items_duration_days CHECK (duration_days >= 1 AND duration_days <= 365)`
+- V11: `CONSTRAINT chk_prescription_items_sort_order CHECK (sort_order >= 0)`
+
+### `notifications`
+
+| Column              | SQL type / thuộc tính                                         | Nguồn |
+| ------------------- | ------------------------------------------------------------- | ----- |
+| `id`                | `BIGINT NOT NULL AUTO_INCREMENT`                              | V12   |
+| `recipient_user_id` | `BIGINT NOT NULL`                                             | V12   |
+| `appointment_id`    | `BIGINT NOT NULL`                                             | V12   |
+| `event_type`        | `VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL`  | V12   |
+| `event_key`         | `VARCHAR(128) CHARACTER SET ascii COLLATE ascii_bin NOT NULL` | V12   |
+| `title`             | `VARCHAR(160) NOT NULL`                                       | V12   |
+| `body`              | `VARCHAR(500) NULL`                                           | V12   |
+| `created_at`        | `DATETIME(6) NOT NULL`                                        | V12   |
+| `read_at`           | `DATETIME(6) NULL`                                            | V12   |
+
+PK / FK / UNIQUE / CHECK / indexes (khai báo SQL):
+
+- V12: `CONSTRAINT pk_notifications PRIMARY KEY (id)`
+- V12: `CONSTRAINT uk_notifications_recipient_event UNIQUE (recipient_user_id, event_key)`
+- V12: `CONSTRAINT fk_notifications_recipient FOREIGN KEY (recipient_user_id) REFERENCES users (id) ON DELETE RESTRICT ON UPDATE RESTRICT`
+- V12: `CONSTRAINT fk_notifications_appointment FOREIGN KEY (appointment_id) REFERENCES appointments (id) ON DELETE RESTRICT ON UPDATE RESTRICT`
+- V12: `CONSTRAINT chk_notifications_event_type CHECK (event_type IN ( 'APPOINTMENT_CREATED', 'APPOINTMENT_RESCHEDULED', 'APPOINTMENT_CANCELLED', 'APPOINTMENT_CONFIRMED' ))`
+- V12: `CONSTRAINT chk_notifications_event_key CHECK ( CHAR_LENGTH(TRIM(event_key)) > 0 AND CAST(event_key AS BINARY) = CAST(TRIM(event_key) AS BINARY) )`
+- V12: `CONSTRAINT chk_notifications_title CHECK (CHAR_LENGTH(TRIM(title)) > 0)`
+- V12: `CONSTRAINT chk_notifications_read_at CHECK (read_at IS NULL OR read_at >= created_at)`
+- V12: `INDEX ix_notifications_recipient_created_id (recipient_user_id, created_at, id)`
+- V12: `INDEX ix_notifications_appointment (appointment_id)`
+
+### `audit_logs`
+
+| Column           | SQL type / thuộc tính                                        | Nguồn |
+| ---------------- | ------------------------------------------------------------ | ----- |
+| `id`             | `BIGINT NOT NULL AUTO_INCREMENT`                             | V13   |
+| `actor_user_id`  | `BIGINT NULL`                                                | V13   |
+| `actor_role`     | `VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL` | V13   |
+| `action`         | `VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL` | V13   |
+| `entity_type`    | `VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL` | V13   |
+| `entity_id`      | `BIGINT NULL`                                                | V13   |
+| `result`         | `VARCHAR(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL` | V13   |
+| `event_key`      | `VARCHAR(128) CHARACTER SET ascii COLLATE ascii_bin NULL`    | V13   |
+| `correlation_id` | `VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL`     | V13   |
+| `metadata`       | `VARCHAR(500) NULL`                                          | V13   |
+| `occurred_at`    | `DATETIME(6) NOT NULL`                                       | V13   |
+
+PK / FK / UNIQUE / CHECK / indexes (khai báo SQL):
+
+- V13: `CONSTRAINT pk_audit_logs PRIMARY KEY (id)`
+- V13: `CONSTRAINT fk_audit_logs_actor FOREIGN KEY (actor_user_id) REFERENCES users (id) ON DELETE RESTRICT ON UPDATE RESTRICT`
+- V13: `CONSTRAINT uk_audit_logs_event_key UNIQUE (event_key)`
+- V13: `CONSTRAINT chk_audit_logs_actor_role CHECK (actor_role IN ( 'ADMIN', 'DOCTOR', 'RECEPTIONIST', 'PATIENT', 'SYSTEM' ))`
+- V13: `CONSTRAINT chk_audit_logs_result CHECK (result IN ('SUCCESS', 'DENIED', 'FAILED'))`
+- V13: `CONSTRAINT chk_audit_logs_action CHECK ( CHAR_LENGTH(TRIM(action)) > 0 AND CAST(action AS BINARY) = CAST(TRIM(action) AS BINARY) )`
+- V13: `CONSTRAINT chk_audit_logs_entity_type CHECK ( CHAR_LENGTH(TRIM(entity_type)) > 0 AND CAST(entity_type AS BINARY) = CAST(TRIM(entity_type) AS BINARY) )`
+- V13: `INDEX ix_audit_logs_occurred_id (occurred_at, id)`
+- V13: `INDEX ix_audit_logs_actor_occurred_id (actor_user_id, occurred_at, id)`
+- V13: `INDEX ix_audit_logs_action_occurred_id (action, occurred_at, id)`
+- V13: `INDEX ix_audit_logs_entity (entity_type, entity_id)`
+
+## 4. DB constraints và service validations
+
+- **Users/V14:** 13 cột; user cũ backfill auth_provider LOCAL, google_sub NULL.
+  UK google_sub cho phép nhiều NULL, non-NULL phải unique theo collation kế thừa
+  utf8mb4_0900_ai_ci; không khẳng định Google Sub binary/case-sensitive.
+  CHECK provider chỉ LOCAL/GOOGLE (theo collation hiện hành), không có CHECK ràng buộc
+  provider với role hoặc bắt buộc google_sub. ACTIVE/PATIENT, token verification, không auto-link
+  theo email là policy AuthService, không phải DB constraint. LOCAL có Sub lịch sử được giữ nguyên.
+- **Catalog/patients:** canonical code/email và unique ở DB; eligible user role/ACTIVE,
+  quyền liên kết, chuyên khoa hoạt động, DOB không tương lai là service validation.
+  phone/name/DOB không unique, không tự ghép Patient theo các giá trị này.
+- **Schedules:** không có unique doctor/start/end hay exclusion constraint. Service khóa Doctor
+  để chống overlap ACTIVE, kiểm tra cùng ngày Việt Nam, grid/duration và tương lai.
+- **Appointments:** active_slot_start_utc là generated STORED, chỉ CANCELLED trả NULL;
+  NO_SHOW/COMPLETED vẫn giữ slot lịch sử. UNIQUE doctor+active_slot bảo vệ slot bằng start,
+  không tự chống mọi khoảng thời gian overlap tùy ý. Composite FK schedule+doctor bảo vệ
+  ownership schedule, ngoài FK schedule đơn. request_fingerprint CHECK độ dài/lowercase-trim,
+  không kiểm tra đầy đủ hex SHA-256. Service tính fingerprint và so replay theo actor/requestKey.
+  Cancel/reschedule metadata có CHECK thời gian/độ dài, không có DB CHECK bắt buộc cặp actor/time.
+- **Concurrency:** Appointment và DoctorSchedule có @Version; book/reschedule/cancel và schedule
+  patch dùng method READ_COMMITTED và khóa Doctor; AppointmentService refresh entity liên quan sau khóa,
+  schedule patch đọc lại active appointments sau khóa.
+  Version stale, state/time/ownership, containment/grid, inactive user/profile do service kiểm tra.
+  Same-slot PENDING/current-version là no-op; CONFIRMED vẫn reset PENDING, stale vẫn 409.
+- **Medical records:** một record/appointment; không có status DRAFT/FINAL column.
+  DTO status suy ra appointment. Completion/release có cặp timestamp/actor CHECK;
+  chỉ assigned Doctor sửa nháp/hoàn tất/công bố. Patient chỉ đọc COMPLETED đã released.
+  V10 backfill các record joined appointment COMPLETED có completed_at/by, lấy metadata completion
+  làm historical release, giữ content/version/old timestamps; completion mới không auto-release.
+- **Prescriptions:** một prescription/record, nhiều items theo sort_order; không status/notes/
+  is_simulation/version column riêng trong prescriptions. Nhãn simulation ở API; @Version qua
+  medical_records dùng khi thay toàn bộ đơn. Không kho thuốc/đơn pháp lý/tư vấn tự động.
+- **Notifications:** recipient_user_id và appointment_id đều NOT NULL/FK. Bốn event_type
+  APPOINTMENT_CREATED/RESCHEDULED/CANCELLED/CONFIRMED; không RECORD_RELEASED.
+  Event key `appointment:{id}:version:{postChangeVersion}:event:{eventType}`;
+  unique recipient+key chống trùng. Chỉ phát cho PATIENT/DOCTOR ACTIVE có liên kết phù hợp;
+  không broadcast staff/email/SMS. Flush appointment rồi ghi notification cùng transaction.
+- **Audit:** event_key nullable UNIQUE; appointment key `appointment:{id}:v{version}:{ACTION}`
+  (BOOKED/RESCHEDULED/CANCELLED/CONFIRMED/CHECKED_IN/NO_SHOW), user key `user:{id}:REGISTERED`
+  hoặc GOOGLE_REGISTERED; medical key `medical_record:{id}:v{version}:COMPLETED`/RELEASED.
+  Profile update ghi event_key NULL. Đây là key khác notification. metadata VARCHAR(500) chứa allowlisted text/JSON string, không SQL JSON.
+  entity_id là logical reference, không polymorphic FK. DB cho phép SUCCESS/DENIED/FAILED,
+  nhưng hook hiện hành recordSuccess không có nghĩa mọi request lỗi/login thất bại đều được audit.
+  Không API sửa/xóa audit; DB account vẫn cần least privilege/retention policy riêng.
+
+Chi tiết payload, pagination, ownership, status/error code:
+[API_CONTRACT](../API_CONTRACT.md). Không để FK/CHECK thay authorization của service.
+
+## 5. Verification, rollout và giới hạn
+
+Theo báo cáo Final Integration được bàn giao: MySQL 269 PASS, fresh V1–V14,
+upgrade V13→V14/LOCAL backfill/unique/CHECK/null/default/data preservation,
+Flyway validate/migration integrity và Hibernate validate PASS trên QA cô lập.
+Đây là evidence được báo cáo trước task documentation, không chạy lại tại FIX-07A và không chứng nhận production.
+[Runner và evidence policy](../../database/README.md) mô tả hash V1–V14 và cleanup.
+H2 không kiểm tra MySQL dialect/generated column/collation. Không suy ra count remote Unit/H2 từ local.
+
+Backup/restore/RPO/RTO, production rollout/bind/firewall, historical LOCAL auto-link inventory
+và migration trên DB production vẫn là release gates. FR-15 QR Payment PLANNED;
+FR-16 Backend catalog đã triển khai bằng V15; chưa full FE integration. FR-15/17/18 đã duyệt thiết kế nhưng chưa có Payment/Refund/Billing tables; AI và FR-19–FR-26 chưa được triển khai.
+
+## Phụ lục lịch sử D01/D02 — không dùng làm schema hiện hành
+
+Các mục 11–13 dưới đây được giữ nguyên để bảo toàn evidence tại thời điểm đó. Những chữ
+PROPOSED/PENDING, số cột/count, tên cột/status và tham chiếu mục cũ chỉ có ý nghĩa lịch sử;
+source/schema/quyết định hiện hành nằm ở mục 1–5 phía trên. Không dùng danh sách UNIQUE/FK
+đề xuất D01 hoặc câu “chưa có backend” của D02 để mô tả baseline V14.
 
 ## 11. Rà soát ERD/UNIQUE/FK sau kiểm thử runtime
 
@@ -498,3 +645,104 @@ Không sửa Service/Controller/Entity của BE. BE cần:
 
 Quan hệ Doctor/Patient trong ERD giữ nguyên cho D03/D04; 10 bảng ngoài users và các
 FK/booking/concurrency/medical authorization/audit/backup-restore vẫn chưa triển khai.
+
+## S4-04-A — V16 appointment checkout metadata
+
+Foundation development/QA; không tạo payment/refund/billing tables hoặc V17. V1–V15 giữ nguyên.
+Existing appointments được DEFAULT LEGACY, giữ ID/status/version và toàn bộ dữ liệu cũ;
+không backfill service, giá, cọc hoặc financial owner giả.
+
+| appointments column | Type / null / default |
+| --- | --- |
+| booking_mode | VARCHAR(16) ASCII/ascii_bin NOT NULL DEFAULT 'LEGACY' |
+| medical_service_id | BIGINT NULL, FK medical_services(id), DELETE/UPDATE RESTRICT |
+| service_code_snapshot | VARCHAR(32) ASCII/ascii_bin NULL |
+| service_name_snapshot | VARCHAR(120) NULL, table utf8mb4 collation |
+| price_snapshot_vnd | BIGINT NULL |
+| deposit_snapshot_vnd | BIGINT NULL |
+| slot_minutes_snapshot | SMALLINT NULL |
+| refund_policy_version | VARCHAR(32) ASCII/ascii_bin NULL |
+| refund_anchor_start_at | DATETIME(6) NULL, UTC |
+| financial_owner_user_id | BIGINT NULL, FK users(id), DELETE/UPDATE RESTRICT |
+| hold_expires_at | DATETIME(6) NULL, UTC |
+
+CHECK `chk_appointments_checkout`: LEGACY yêu cầu mọi metadata còn lại NULL; SERVICE yêu cầu
+service/code/name/price/deposit/duration/policy/anchor đầy đủ; code/name không blank, price ≥ 0,
+0 ≤ deposit ≤ price, slot 15/30/60, endAt = startAt + duration, policy `S4-V1`.
+Financial owner nullable cho walk-in, được snapshot tại booking, không chuyển khi relink.
+Zero deposit yêu cầu deadline NULL; positive deposit yêu cầu deadline = created_at + 10 phút.
+CHECK `chk_appointments_payment_hold`: AWAITING_PAYMENT chỉ SERVICE/cọc dương và startAt ≥ deadline.
+Status CHECK bổ sung AWAITING_PAYMENT; index `ix_appointments_status_hold_id(status,hold_expires_at,id)`.
+Generated active-slot column và UNIQUE V6 giữ nguyên: hold chiếm slot, CANCELLED giải phóng slot.
+Snapshot không update qua entity; hold expired giữ deadline/anchor và cancellation reason
+`PAYMENT_HOLD_EXPIRED`, không sửa PAID history vì chưa có payment persistence.
+
+Lock order: Specialty → MedicalService → Patient → Users tăng dần ID → Doctor → Schedule →
+Appointment → Notification/Audit. Expiry bỏ qua catalog, bắt đầu từ Patient. READ_COMMITTED
+cho checkout/expiry và appointment writers cần recheck; refresh state sau lock. Khi phát hiện
+expired slot thuộc patient khác, rollback checkout trước khi expire riêng rồi retry để không
+lấy ngược patient lock. Legacy reclaim cũng hoàn tất trước booking transaction. Không network I/O.
+Không tuyên bố deadlock-free tuyệt đối; FK/flush và transaction khác vẫn cần regression khi mở S4-05.
+
+## S4-05-A — V17 payment infrastructure
+
+V17 adds `payment_orders`, `cash_receipts`, `payment_webhook_events`; it does not rewrite V1–V16,
+backfill legacy/foundation appointments, alter old snapshots, or seed financial data. It extends the
+notification event CHECK with PAYMENT_RECEIVED. Refunds, bills and receipt_allocations are deferred to V18/S4-06.
+
+| Table | Identity / constraints / durable metadata |
+| --- | --- |
+| payment_orders | One UNIQUE appointment FK (RESTRICT); globally unique positive safe-integer order_code (appointment ID); provider+channel+payment_link_id UNIQUE; positive BIGINT amount; PENDING/PAID; NEW/IN_FLIGHT/READY/UNKNOWN/FAILED; original hold deadline; paid_at iff PAID; review_reason; attempts, next_attempt_at, lease_token/lease_until, reconciliation_requested, cancel_completed; optimistic version; UTC DATETIME(6) created/updated |
+| cash_receipts | Append-only positive BIGINT VND; UNIQUE(provider,channel,transaction_reference); original order_code/link identity/time; nullable RESTRICT payment_order FK for unmatched money; APPLIED/REVIEW and review_reason; UTC DATETIME(6) created_at |
+| payment_webhook_events | UNIQUE SHA-256 normalized deduplication key; provider/channel/order/link/reference/amount/currency/time only; RECEIVED/PROCESSED/REVIEW; retry schedule and processing metadata; no raw payload/PII |
+
+ASCII binary collation protects provider/channel/reference identities. Work, payment-history and review
+indexes are defined in the migration. No financial FK cascades delete/update. Receipt amount is immutable;
+conflicting references produce review without overwriting history. Aggregate totals use BigInteger, not SQL
+signed BIGINT SUM or floating point. Tables use explicit JDBC repository SQL in the same datasource and
+transaction manager as appointment JPA; Flyway/schema integration tests validate these tables directly.
+Hibernate validate continues to validate all mapped appointment/domain entities.
+
+Checkout flushes appointment before inserting its order, within the same transaction. Workers claim only
+payment-row leases in short transactions, release all locks before SDK calls, and fence persistence with
+the lease token and expiry. Settlement locks Patient → ordered Users (including financial owner snapshot)
+→ Doctor → Schedule → Appointment → PaymentOrder → receipts → notification/audit. It skips catalog locks
+because it does not mutate catalog. Recheck uses refreshed appointment state after locking. Expiration
+and patient cancellation keep the existing parent order and never acquire payment first.
+
+Verified receipts, payment PAID, appointment PENDING, version increments, owner notification and audit
+commit atomically. At or after hold deadline, even an earlier received webhook cannot revive the hold.
+Provider create/get/cancel and webhook proof lookup are outside DB transactions. Recovery looks up the
+same orderCode; no additional order is created. Cancellation is best effort and does not prove no future
+transfer can arrive. Reconciliation requests invalidate any prior lease so a stale worker cannot clear them.
+
+## S4-06-A — V18 refund and billing infrastructure
+
+V18 preserves V1–V17 bytes, rows, provider receipt uniqueness and history; no monetary backfill or seeds.
+It adds nullable SERVICE cancellation entitlement/retained snapshots to appointments, guarded by a CHECK
+requiring CANCELLED state, nonnegative amounts and retained = eligible − refund. Historical rows stay null.
+
+| Table | Constraints / durable identity |
+| --- | --- |
+| refunds | RESTRICT receipt FK, nullable payment/appointment FKs, positive BIGINT amount ≤ eligible snapshot; REQUESTED/APPROVED/COMPLETED/REVIEW; policy/reason; approval/completion actors/times; UNIQUE automatic cancellation policy key; creator/requestKey/fingerprint; globally UNIQUE transfer reference; completer/requestKey/fingerprint; version; state CHECKs require approval and completion metadata |
+| bills | UNIQUE appointment, UNIQUE code, creator/requestKey/fingerprint; DRAFT/ISSUED; SERVICE/CANCELLATION_FEE/NO_SHOW_FEE; service ID/name and nonnegative amount snapshot; mock provenance; issuer/time iff ISSUED; version; RESTRICT appointment/service/actor FKs |
+| receipt_allocations | Positive BIGINT amount, RESTRICT receipt and bill FKs; UNIQUE receipt (one receipt belongs to one appointment/bill); UTC created_at |
+| cash_receipts extension | Provider widened to MOCK/PAYOS/CASH/BANK_MANUAL; nullable original order/link for manual receipts only; origin_bill/creator/requestKey/fingerprint with RESTRICT FKs and UNIQUE creator/key. Identity CHECK requires original provider identity without manual metadata, or manual identity without provider order. Existing UNIQUE(provider,channel,transaction_reference), amount/reconciliation constraints and immutable values remain |
+
+All new financial FKs RESTRICT update/delete; timestamp precision is UTC microseconds. Issued bill
+snapshots and provider receipts have no mutation API. Individual money uses BIGINT; cross-row sums use
+Java BigInteger. Row CHECKs do not replace cross-row conservation: services recheck allocations + all
+reserved/completed refund amounts ≤ receipt, allocations ≤ bill, under ordered database locks.
+REVIEW retains its reservation; completion changes its classification without consuming money twice.
+
+Financial writes acquire Specialty/Service → Patient → Users ordered (including immutable owner and
+actor) → Doctor → Schedule → Appointment → PaymentOrder → Receipts ordered → Refunds → Bill →
+Allocations → audit/notification. Parent locks serialize concurrent settlement, cancellation, reschedule,
+billing and collection. Unlinked receipts lock actor then receipt/refunds without inventing appointment
+ownership. JPA appointment flush precedes refund inserts; FK parents/actors are already locked before
+JDBC writes in the same transaction. Provider calls remain outside transactions. Reports use a single
+REPEATABLE_READ snapshot, not independent summaries that can observe different financial states.
+
+Fresh V1–V18 and V17→V18 tests preserve old values (including a verified synthetic V17 receipt), validate
+Flyway/Hibernate, assert empty new money tables and retain receipt uniqueness/positive amount/FK checks.
+See [current financial API](../API_CONTRACT.md#s4-06-a--refund-internal-billing-and-financial-reporting).

@@ -1,7 +1,8 @@
 // API MOCK TESTS ONLY — isolated transport fixtures, no live backend requests.
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import axios, { AxiosError, type InternalAxiosRequestConfig } from 'axios'
 import { createAuthApi } from '../src/auth/api'
+import { backendAuthContract } from '../src/auth/backend-contract'
 import { installAuthInterceptors } from '../src/auth/http'
 import { normalizeAuthError } from '../src/auth/errors'
 import {
@@ -65,6 +66,193 @@ function mockClient(
 afterEach(() => clearSession())
 
 describe('MOCK — auth API and transport', () => {
+  it.each([
+    'GOOGLE_ACCOUNT_LINK_REQUIRED',
+    'GOOGLE_ACCOUNT_MISMATCH',
+    'GOOGLE_ACCOUNT_CONFLICT',
+  ])(
+    'sanitizes Google account failure %s without storing a session',
+    async (code) => {
+      const api = createAuthApi(
+        mockClient(() => ({
+          status: 409,
+          body: {
+            code,
+            detail: 'INTERNAL ACCOUNT DATA',
+            accessToken: 'untrusted',
+          },
+        })),
+        mockAuthContract,
+      )
+      const error = await api
+        .loginWithGoogle('mock-credential')
+        .catch(normalizeAuthError)
+      expect(error).toMatchObject({
+        code,
+        status: 409,
+        message:
+          'Không thể đăng nhập bằng Google với tài khoản này. Vui lòng sử dụng phương thức đăng nhập ban đầu hoặc liên hệ bộ phận hỗ trợ.',
+      })
+      expect(getAuthSnapshot().accessToken).toBeNull()
+      expect(getAuthSnapshot().status).toBe('anonymous')
+    },
+  )
+
+  it('accepts Google success through the existing auth contract', async () => {
+    const candidate = crypto.randomUUID()
+    const api = createAuthApi(
+      mockClient((config) => {
+        expect(config.url).toBe('/api/v1/auth/google')
+        expect(JSON.parse(config.data)).toEqual({ idToken: 'mock-credential' })
+        expect(config.headers.has('Authorization')).toBe(false)
+        return { body: { data: { accessToken: candidate } } }
+      }),
+      mockAuthContract,
+    )
+    expect(await api.loginWithGoogle('mock-credential')).toBe(candidate)
+  })
+
+  it('sends Google idToken to backendAuthContract without forwarding Authorization and decodes strict envelope', async () => {
+    authenticate('ADMIN')
+    const candidate = crypto.randomUUID()
+    const api = createAuthApi(
+      mockClient((config) => {
+        expect(config.method).toBe('post')
+        expect(config.url).toBe('/api/v1/auth/google')
+        expect(JSON.parse(config.data)).toEqual({ idToken: 'signed-jwt-token' })
+        expect(config.headers.has('Authorization')).toBe(false)
+        return {
+          body: {
+            data: {
+              accessToken: candidate,
+              tokenType: 'Bearer',
+              expiresIn: 1800,
+              user: { ...user('PATIENT'), id: '42', status: 'ACTIVE' },
+            },
+          },
+        }
+      }),
+      backendAuthContract,
+    )
+    expect(await api.loginWithGoogle('signed-jwt-token')).toBe(candidate)
+  })
+
+  it.each([
+    {
+      status: 400,
+      code: 'VALIDATION_FAILED',
+      expectedMessage:
+        'Thông tin chưa hợp lệ. Vui lòng kiểm tra các trường và thử lại.',
+    },
+    {
+      status: 401,
+      code: 'INVALID_GOOGLE_TOKEN',
+      expectedMessage:
+        'Phiên xác thực Google không hợp lệ hoặc đã hết hạn. Vui lòng thử lại.',
+    },
+    {
+      status: 401,
+      code: 'INVALID_CREDENTIALS',
+      expectedMessage: 'Email hoặc mật khẩu không đúng.',
+    },
+    {
+      status: 403,
+      code: 'GOOGLE_LOGIN_NOT_ALLOWED',
+      expectedMessage:
+        'Đăng nhập bằng Google chỉ hỗ trợ tài khoản bệnh nhân. Nhân sự vui lòng đăng nhập bằng email và mật khẩu.',
+    },
+    {
+      status: 429,
+      code: 'RATE_LIMIT_EXCEEDED',
+      expectedMessage: 'Bạn đã gửi quá nhiều yêu cầu. Vui lòng thử lại sau.',
+    },
+    {
+      status: 503,
+      code: 'GOOGLE_AUTH_NOT_CONFIGURED',
+      expectedMessage:
+        'Tính năng đăng nhập bằng Google chưa được cấu hình trên máy chủ.',
+    },
+  ])(
+    'maps Google HTTP $status ($code) safely without leaking details or storing a session',
+    async ({ status, code, expectedMessage }) => {
+      const api = createAuthApi(
+        mockClient(() => ({
+          status,
+          body: {
+            status,
+            code,
+            detail: 'RAW_SENSITIVE_ID_TOKEN_DETAIL',
+            accessToken: 'leaked-token',
+          },
+        })),
+        backendAuthContract,
+      )
+      const error = await api
+        .loginWithGoogle('raw-google-id-token-sentinel')
+        .catch(normalizeAuthError)
+      expect(error).toMatchObject({ status, code, message: expectedMessage })
+      expect(error.message).not.toContain('RAW_SENSITIVE_ID_TOKEN_DETAIL')
+      expect(error.message).not.toContain('raw-google-id-token-sentinel')
+      expect('config' in error).toBe(false)
+      expect(getAuthSnapshot().accessToken).toBeNull()
+      expect(getAuthSnapshot().status).toBe('anonymous')
+    },
+  )
+
+  it('maps Google network failure safely without storing a session', async () => {
+    const client = axios.create({
+      baseURL: 'https://api.clinic.test',
+      adapter: async (config) => {
+        throw new AxiosError('Network Error', 'ERR_NETWORK', config)
+      },
+    })
+    installAuthInterceptors(client, () => true)
+    const api = createAuthApi(client, backendAuthContract)
+    const error = await api
+      .loginWithGoogle('raw-google-id-token-sentinel')
+      .catch(normalizeAuthError)
+    expect(error.status).toBe(0)
+    expect(error.message).toContain('Kiểm tra mạng')
+    expect(error.message).not.toContain('raw-google-id-token-sentinel')
+    expect(getAuthSnapshot().accessToken).toBeNull()
+    expect(getAuthSnapshot().status).toBe('anonymous')
+  })
+
+  it('enables Google auth only when VITE_GOOGLE_CLIENT_ID is configured and auth mock is off', async () => {
+    try {
+      vi.stubEnv('VITE_AUTH_MOCK', 'false')
+      vi.stubEnv('VITE_GOOGLE_CLIENT_ID', '   ')
+      vi.resetModules()
+      const unconfigured = await import('../src/auth/config')
+      expect(unconfigured.googleClientId).toBe('')
+      expect(unconfigured.isGoogleAuthEnabled).toBe(false)
+
+      vi.stubEnv('VITE_AUTH_MOCK', 'true')
+      vi.stubEnv(
+        'VITE_GOOGLE_CLIENT_ID',
+        'client-id.apps.googleusercontent.com',
+      )
+      vi.resetModules()
+      const mocked = await import('../src/auth/config')
+      expect(mocked.isGoogleAuthEnabled).toBe(false)
+
+      vi.stubEnv('VITE_AUTH_MOCK', 'false')
+      vi.stubEnv(
+        'VITE_GOOGLE_CLIENT_ID',
+        '  client-id.apps.googleusercontent.com  ',
+      )
+      vi.resetModules()
+      const configured = await import('../src/auth/config')
+      expect(configured.googleClientId).toBe(
+        'client-id.apps.googleusercontent.com',
+      )
+      expect(configured.isGoogleAuthEnabled).toBe(true)
+    } finally {
+      vi.unstubAllEnvs()
+      vi.resetModules()
+    }
+  })
+
   it('uses the exact requested endpoints and data envelope; /me receives candidate Bearer', async () => {
     const seen: string[] = []
     const candidate = crypto.randomUUID()

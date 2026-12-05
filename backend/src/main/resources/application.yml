@@ -30,6 +30,20 @@ spring:
       fail-on-unknown-properties: true
 
 clinic:
+  payment:
+    provider: ${CLINICOS_PAYMENT_PROVIDER:DISABLED}
+    live-enabled: ${CLINICOS_PAYMENT_LIVE_ENABLED:false}
+    return-url: ${CLINICOS_PAYMENT_RETURN_URL:}
+    cancel-url: ${CLINICOS_PAYMENT_CANCEL_URL:}
+    worker:
+      enabled: ${CLINICOS_PAYMENT_WORKER_ENABLED:true}
+      delay-ms: ${CLINICOS_PAYMENT_WORKER_DELAY_MS:5000}
+  checkout:
+    enabled: ${CLINICOS_CHECKOUT_ENABLED:false}
+    expiration:
+      enabled: ${CLINICOS_HOLD_SCHEDULER_ENABLED:true}
+      delay-ms: ${CLINICOS_HOLD_EXPIRATION_DELAY_MS:30000}
+      batch-size: ${CLINICOS_HOLD_EXPIRATION_BATCH_SIZE:100}
   security:
     jwt:
       secret-base64: ${JWT_SECRET:}
@@ -43,6 +57,9 @@ clinic:
       login-max-requests: ${RATE_LIMIT_LOGIN_MAX:10}
       register-max-requests: ${RATE_LIMIT_REGISTER_MAX:5}
       window-seconds: ${RATE_LIMIT_WINDOW_SECONDS:60}
+    trusted-proxy:
+      enabled: ${TRUSTED_PROXY_ENABLED:false}
+      addresses: ${TRUSTED_PROXY_ADDRESSES:}
 
 logging:
   level:
