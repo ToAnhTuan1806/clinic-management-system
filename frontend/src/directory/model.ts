@@ -162,6 +162,8 @@ export function conflictFields(code: string): FieldErrors {
 }
 export function directoryMessage(error: unknown) {
   if (error instanceof DirectoryError) {
+    if (error.code === 'DOCTOR_PROFILE_REQUIRED')
+      return 'Không xác định được hồ sơ bác sĩ của tài khoản. Vui lòng liên hệ quản trị viên.'
     if (conflicts[error.code]) return conflicts[error.code][1]
     if (
       error.code === 'D03_CONTRACT_PENDING' ||
