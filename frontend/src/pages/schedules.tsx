@@ -9,6 +9,9 @@ import {
   Stethoscope,
 } from 'lucide-react'
 import { useAuth } from '@/auth/context'
+import { directoryGateway } from '@/directory/gateway'
+import { directoryMessage, type Doctor } from '@/directory/model'
+import { loadScheduleDoctors } from '@/schedule/doctors'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -25,36 +28,35 @@ import {
 } from '@/schedule/model'
 import { scheduleGateway } from '@/schedule/gateway'
 import { CalendarView } from '@/components/schedule/calendar-view'
-import {
-  ScheduleEditorDialog,
-  type DoctorOption,
-} from '@/components/schedule/schedule-editor'
+import { ScheduleEditorDialog } from '@/components/schedule/schedule-editor'
 import { BlockScheduleDialog } from '@/components/schedule/block-dialog'
-import { MOCK_DOCTORS } from '@/testing/schedule-mock'
 
 export default function SchedulesPage() {
-  const { user } = useAuth()
+  const { user, version } = useAuth()
   const role = user?.role || 'PATIENT'
 
   const canManage = role === 'ADMIN' || role === 'RECEPTIONIST'
   const isDoctor = role === 'DOCTOR'
   const isPatient = role === 'PATIENT'
 
-  // Doctors list (combines synthetic mock doctors or loaded doctors)
-  const doctors: DoctorOption[] = useMemo(() => {
-    return MOCK_DOCTORS.map((d) => ({
-      id: d.id,
-      fullName: d.fullName,
-      specialtyName: d.specialtyName,
-      doctorCode: d.doctorCode,
-    }))
-  }, [])
+  const [doctorDirectory, setDoctorDirectory] = useState<{
+    version: number
+    items: Doctor[]
+    error: string | null
+  } | null>(null)
+  const doctors = useMemo(
+    () => (doctorDirectory?.version === version ? doctorDirectory.items : []),
+    [doctorDirectory, version],
+  )
+  const directoryLoading = doctorDirectory?.version !== version
+  const directoryError = directoryLoading ? null : doctorDirectory?.error
+  const directoryReady = !directoryLoading && !directoryError
 
   // For DOCTOR role, find own doctor ID
   const myDoctor = useMemo(() => {
     if (!isDoctor) return null
-    return MOCK_DOCTORS.find((d) => d.userId === user?.id) || MOCK_DOCTORS[0]
-  }, [isDoctor, user?.id])
+    return doctors.find((d) => d.userId === user?.id) ?? null
+  }, [doctors, isDoctor, user?.id])
 
   // Filters & State
   const [currentDate, setCurrentDate] = useState(() => getVnTodayString())
@@ -67,6 +69,26 @@ export default function SchedulesPage() {
     'ALL' | 'ACTIVE' | 'BLOCKED'
   >('ALL')
   const [reloadToken, setReloadToken] = useState(0)
+
+  useEffect(() => {
+    if (!user) return
+    const controller = new AbortController()
+    void loadScheduleDoctors(directoryGateway, user, controller.signal)
+      .then((items) => {
+        if (!controller.signal.aborted)
+          setDoctorDirectory({ version, items, error: null })
+      })
+      .catch((error: unknown) => {
+        if (!controller.signal.aborted) {
+          setDoctorDirectory({
+            version,
+            items: [],
+            error: directoryMessage(error),
+          })
+        }
+      })
+    return () => controller.abort()
+  }, [user, version, reloadToken])
 
   // Data state
   const [schedules, setSchedules] = useState<DoctorSchedule[]>([])
@@ -94,6 +116,13 @@ export default function SchedulesPage() {
 
   // Fetch schedules via AbortController in useEffect
   useEffect(() => {
+    if (
+      !directoryReady ||
+      !doctors.length ||
+      isPatient ||
+      (isDoctor && !myDoctor)
+    )
+      return
     const controller = new AbortController()
 
     const query: ScheduleQuery = {
@@ -128,6 +157,9 @@ export default function SchedulesPage() {
 
     return () => controller.abort()
   }, [
+    directoryReady,
+    doctors,
+    isPatient,
     isDoctor,
     myDoctor,
     selectedDoctorId,
@@ -140,6 +172,7 @@ export default function SchedulesPage() {
 
   // Fetch slots for day view if a doctor is selected
   useEffect(() => {
+    if (!directoryReady || (isDoctor && !myDoctor)) return
     const docId = isDoctor && myDoctor ? myDoctor.id : selectedDoctorId
     if (viewMode !== 'day' || !docId) {
       return
@@ -163,7 +196,15 @@ export default function SchedulesPage() {
       })
 
     return () => controller.abort()
-  }, [viewMode, currentDate, selectedDoctorId, isDoctor, myDoctor, reloadToken])
+  }, [
+    directoryReady,
+    viewMode,
+    currentDate,
+    selectedDoctorId,
+    isDoctor,
+    myDoctor,
+    reloadToken,
+  ])
 
   // Clear success notification after 5s
   useEffect(() => {
@@ -246,6 +287,7 @@ export default function SchedulesPage() {
           <Button
             type="button"
             onClick={() => handleOpenCreate()}
+            disabled={!directoryReady || !doctors.length}
             className="gap-2 shadow-xs"
           >
             <Plus className="size-4" aria-hidden="true" />
@@ -262,11 +304,11 @@ export default function SchedulesPage() {
         </Alert>
       )}
 
-      {error && (
+      {(directoryError || error) && (
         <Alert className="border-destructive/40 bg-destructive/10 text-destructive">
           <AlertCircle className="size-4" />
           <AlertDescription className="font-medium flex items-center justify-between">
-            <span>{error}</span>
+            <span>{directoryError || error}</span>
             <Button
               type="button"
               variant="ghost"
@@ -297,6 +339,7 @@ export default function SchedulesPage() {
               ) : (
                 <select
                   value={selectedDoctorId}
+                  disabled={!directoryReady || !doctors.length}
                   onChange={(e) => setSelectedDoctorId(e.target.value)}
                   className="rounded-md border border-input bg-background px-3 py-1.5 text-xs shadow-xs focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
                   aria-label="Lọc theo bác sĩ"
@@ -344,7 +387,8 @@ export default function SchedulesPage() {
       </Card>
 
       {/* Loading Skeleton or Calendar Grid */}
-      {loading ? (
+      {directoryLoading ||
+      (directoryReady && doctors.length > 0 && !isPatient && loading) ? (
         <div className="space-y-4">
           <div className="flex justify-between items-center">
             <Skeleton className="h-8 w-48" />
@@ -360,6 +404,10 @@ export default function SchedulesPage() {
             ))}
           </div>
         </div>
+      ) : !directoryReady ? null : !doctors.length ? (
+        <p role="status" className="text-sm text-muted-foreground">
+          Chưa có hồ sơ bác sĩ trong phạm vi được xem.
+        </p>
       ) : (
         <CalendarView
           viewMode={viewMode}

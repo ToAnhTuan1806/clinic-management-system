@@ -20,10 +20,13 @@ export function installAuthInterceptors(
         0,
         'API_NOT_CONFIGURED',
       )
-    const base = new URL(config.baseURL!)
+    // Validate against the configured client, never a per-request baseURL override.
+    const base = new URL(client.defaults.baseURL!)
     const target = new URL(client.getUri(config), base)
     if (
       base.origin !== target.origin ||
+      target.username ||
+      target.password ||
       !target.pathname.startsWith('/api/v1/')
     )
       throw new AuthApiError(
